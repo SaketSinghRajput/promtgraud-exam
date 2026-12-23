@@ -1,6 +1,6 @@
 # PromptGuard — AI Prompt Blocker
 
-**Version 1.6.0 • Chrome Manifest V3 • Chrome 132+**
+**Version 1.6.1 • Chrome Manifest V3 • Chrome 132+**
 
 PromptGuard is a local-first Chrome extension prototype for preventing users from submitting prompts to web-based AI chatbots. By default it is enabled, has 26 predefined domain patterns, and enables both UI interception and network enforcement. It does not display, store, or transmit prompt text. Version 1.1.0 adds an [open-book exam mode](#open-book-exam-mode) that allows a limited amount of AI use.
 
@@ -127,6 +127,7 @@ Share the folder `dist/student-extension`. Students load it unpacked (steps 2 to
 While a student's screen is locked, Chrome stays on the exam tab in full screen: other tabs cannot be selected, new tabs and windows are closed, a closed exam tab is reopened, and other sites in that tab are sent back. Attempts to leave appear in **Warnings**.
 
 - A screen locks when the student clicks a button starting with "Start", "Begin" or "Resume" on an exam page, or when you press **Lock** (one student) or **Lock all screens**. **Lock** needs the student to have an exam page open and the test running.
+- **Lock** and **Lock all screens** also cover the exam page and the AI panel with a lock message that blocks mouse and keyboard. A lock from the Start button does not. The exam timer on the page keeps running.
 - **Unlock** or **Unlock all screens** frees the student; the limits stay. The screen stays unlocked until you lock it again or the next test starts. The "all" buttons apply to students who have joined by then.
 - Otherwise the lock ends only at the exam end time or **Stop exam**, even after the student has submitted.
 - An extension cannot block Alt+Tab or the Windows key. Chrome is pulled forward again where Windows allows it. Other browsers, private windows, other profiles and phones are not controlled. For a full lockdown use a kiosk browser such as [Safe Exam Browser](https://safeexambrowser.org/about_overview_en.html).

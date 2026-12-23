@@ -178,6 +178,21 @@ const listen=s=>new Promise(r=>s.listen(0,'127.0.0.1',()=>r(s.address().port)));
       assert.equal((await send({type:'get-policy'})).settings.mode,'exam');
       await until(async()=>/^Unlocked/.test((await desk.locator('#students tr td').allTextContents())[3]),'admin shows unlocked');
     });
+    const covers=p=>p.locator('promptguard-lock').count();
+    await check('Lock covers the exam page and blocks mouse and keyboard until Unlock',async()=>{
+      const page=context.pages().find(p=>p.url().startsWith(admin+'/demo-exam'));await page.bringToFront();
+      await page.evaluate(()=>{const i=document.createElement('input');i.id='answer';const b=document.createElement('button');b.type='button';b.id='hit';b.textContent='Next';b.onclick=()=>{window.hits=(window.hits||0)+1};document.body.prepend(i,b);i.focus()});
+      await desk.click('button[aria-label="Lock the screen of Asha Rao"]');await until(async()=>await covers(page)===1,'lock screen shown',45000);
+      await shot(page,'locked-screen');
+      await page.keyboard.type('abc');const box=await page.locator('#hit').boundingBox();await page.mouse.click(box.x+3,box.y+3);
+      assert.equal(await page.inputValue('#answer'),'','typing reached the page');
+      assert.equal(await page.evaluate(()=>window.hits||0),0,'a click reached the page');
+      assert.equal(await page.evaluate(()=>document.elementFromPoint(innerWidth-20,innerHeight/2).tagName),'PROMPTGUARD-LOCK','the AI panel is not covered');
+      await page.reload();await until(async()=>await covers(page)===1,'lock screen after reload',15000);
+      await desk.click('button[aria-label="Unlock the screen of Asha Rao"]');await until(async()=>await covers(page)===0,'lock screen removed',45000);
+      await page.evaluate(()=>{const i=document.createElement('input');i.id='answer';document.body.prepend(i)});
+      await page.fill('#answer','ok');assert.equal(await page.inputValue('#answer'),'ok');
+    });
     await check('Lock in the admin panel holds the student on the exam tab without a Start click',async()=>{
       await popup.evaluate(()=>chrome.storage.local.remove('lock'));
       await desk.click('#lockAll');await until(async()=>(await locked())?.engaged,'locked again',45000);
@@ -189,6 +204,7 @@ const listen=s=>new Promise(r=>s.listen(0,'127.0.0.1',()=>r(s.address().port)));
     await check('Stop in the admin panel releases the student',async()=>{
       await desk.click('#stop');await until(async()=>(await send({type:'get-policy'})).settings.mode!=='exam','student released');
       await until(async()=>!await locked(),'tab lock removed',10000);
+      for(const p of context.pages().filter(p=>p.url().startsWith(admin+'/demo-exam')))await until(async()=>await covers(p)===0,'lock screen removed on Stop',10000);
       const free=await context.newPage();await free.waitForTimeout(1500);assert.equal(free.isClosed(),false,'new tab still closed after Stop');await free.close();
       await until(async()=>(await copies()).length===0,'sign-in copies removed',10000);
       await bot.waitForTimeout(1500);const before=await bot.evaluate(()=>sent.length);await bot.fill('#t','after');await bot.press('#t','Enter');assert.equal(await bot.evaluate(()=>sent.length),before+1);

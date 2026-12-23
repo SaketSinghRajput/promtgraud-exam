@@ -42,7 +42,8 @@ async function reconcile() {
     const tabs = await chrome.tabs.query({url:['http://*/*','https://*/*']});
     if (tabs.some(t => G.matchesExamUrl(t.url, exam.examUrls))) remote.latched = exam.id;
   }
-  await chrome.storage.local.set({remote});
+  // The examiner's Lock covers the exam page until Unlock; the end time releases it even if nothing else runs.
+  await chrome.storage.local.set({remote, frozenUntil:running && remote.latched === exam.id && remote.screen === 'locked' ? exam.endAt - remote.offset : 0});
   await pruneFrameRules();
   // Once the exam page has been seen, the limits last until the exam ends, even if the tab is closed.
   const active = running && remote.latched === exam.id;

@@ -44,7 +44,7 @@ function render(v) {
   $('detail').textContent = e && phase !== 'ended' ? e.title : phase === 'ended' ? 'AI restrictions are lifted.' : '';
   if (phase === 'scheduled') $('detail').textContent += '. Chatbots open when the exam starts.';
   if (v.joined && (phase === 'scheduled' || phase === 'active' || phase === 'running')) $('detail').textContent += v.screen === 'unlocked' ? ' Your examiner has unlocked your screen.'
-    : v.screen === 'locked' ? ' Your examiner has locked your screen: Chrome stays on the test until you are unlocked or the exam ends.'
+    : v.screen === 'locked' ? ' Your examiner has locked your screen. Wait until it is unlocked.'
     : ' After you press Start on the test, Chrome stays on it in full screen until the exam ends. Attempts to leave are reported to your examiner.';
   if (v.error) $('detail').textContent = 'Cannot reach the exam server. ' + (phase === 'active' ? 'The limits stay in force.' : 'Check your connection.');
   if (v.signedOut && !v.joined) $('detail').textContent = 'You were signed out. Join again, or ask your examiner.';

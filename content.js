@@ -272,6 +272,39 @@
   ['keydown','keypress','keyup','pointerdown','pointerup','mousedown','mouseup','click','submit','beforeinput','paste','drop'].forEach(t=>window.addEventListener(t,bar,true));
   // An AI frame that was open before the exam has no file-picker guard yet.
   function askForGuard() { if (examMode() && settings.enabled && isListed()) chrome.runtime.sendMessage({type:'guard'}).catch(()=>{}); }
+  /* The examiner pressed Lock: the exam page and the AI panel are covered and take no input until Unlock. */
+  let frozenUntil=0, shield=null, shielding=null;
+  const inert=new Set();
+  function frozen() {
+    if (Date.now()>=frozenUntil) return false;
+    let host=location.hostname;
+    const top=location.ancestorOrigins?.[location.ancestorOrigins.length-1];
+    if (top) { try { host=new URL(top).hostname; } catch {} }
+    return (settings.examUrls||[]).some(u=>u.split('/')[0]===host.replace(/\.+$/,''));
+  }
+  function enforceFrozen() {
+    if (!frozen()) {
+      shield?.remove(); shield=null; clearInterval(shielding); shielding=null;
+      inert.forEach(el=>{el.inert=false;}); inert.clear();
+      return;
+    }
+    shielding ??= setInterval(enforceFrozen,500);
+    if (window!==window.top || !document.documentElement) return;
+    if (!shield?.isConnected) {
+      shield=document.createElement('promptguard-lock');
+      shield.textContent='Your examiner has locked your screen. Wait until it is unlocked.';
+      shield.setAttribute('role','alert'); shield.popover='manual';
+      shield.style.cssText='all:initial;position:fixed;inset:0;width:100%;height:100%;margin:0;border:0;box-sizing:border-box;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:#10251e;color:#fff;font:600 20px system-ui,sans-serif;text-align:center;';
+      document.documentElement.append(shield);
+      // The top layer is above the page's own dialogs and full-screen elements.
+      try { shield.showPopover(); } catch {}
+    }
+    // Inert takes the keyboard out of everything else, including chats in frames.
+    for (const el of document.documentElement.children) if (el!==shield && !el.inert) { el.inert=true; inert.add(el); }
+  }
+  function freeze(e) { if (frozen()) stop(e); }
+  ['keydown','keypress','keyup','pointerdown','pointerup','mousedown','mouseup','click','dblclick','contextmenu','submit','beforeinput','copy','cut','paste','drop','wheel','touchstart']
+    .forEach(t=>window.addEventListener(t,freeze,{capture:true,passive:false}));
   /* The drawer over the exam page. It is an extension frame, so the page cannot read what is typed in it. */
   let drawer=null, frame=null, pinging=null, drawerOpen=null, margin=null, chatting=false;
   // A chat needs more room than the status view.
@@ -332,14 +365,15 @@
   ['input','change'].forEach(t=>window.addEventListener(t,fileChosen,true));
   window.addEventListener('beforeinput',beforeInput,true);
   window.addEventListener('input',typed,true);
-  chrome.storage.local.get(['settings','examState']).then(({settings:s,examState})=>{settings=G.normalizeSettings(s);exam=G.normalizeExamState(examState);ready();askForGuard();}).catch(()=>{});
-  function ready() { const run=()=>{panel();enforceBarred();}; if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',run,{once:true}); else run(); }
+  chrome.storage.local.get(['settings','examState','frozenUntil']).then(({settings:s,examState,frozenUntil:f})=>{frozenUntil=Number(f)||0;settings=G.normalizeSettings(s);exam=G.normalizeExamState(examState);ready();askForGuard();}).catch(()=>{});
+  function ready() { const run=()=>{panel();enforceBarred();enforceFrozen();}; if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',run,{once:true}); else run(); }
   // Single-page exam sites change address without loading a new document.
   let lastHref=location.href;
   setInterval(()=>{ if(location.href!==lastHref){lastHref=location.href;panel();} },1000);
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area!=='local')return;
     if(changes.settings){settings=G.normalizeSettings(changes.settings.newValue);verdict=null;ready();askForGuard();}
+    if(changes.frozenUntil){frozenUntil=Number(changes.frozenUntil.newValue)||0;ready();}
     if(changes.examState)exam=G.normalizeExamState(changes.examState.newValue);
   });
 })();
