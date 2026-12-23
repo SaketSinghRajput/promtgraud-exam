@@ -8,7 +8,7 @@
 <section class="join"><div>Join code <code id="joinCode">—</code></div><button id="newCode" class="quiet">New code</button></section>
 <form id="examForm"><h2>Exam</h2>
 <label>Title<input id="title" maxlength="100" placeholder="Physics mid-term"></label>
-<label>Exam page addresses, one per line<textarea id="examUrls" rows="3" required placeholder="exam.myschool.edu/test&#10;docs.google.com/forms"></textarea></label>
+<label>Exam page addresses, one per line. Leave empty if your exam website carries the exam tag (below).<textarea id="examUrls" rows="3" placeholder="exam.myschool.edu/test&#10;docs.google.com/forms"></textarea></label>
 <div class="grid"><label>Starts<input id="startAt" type="datetime-local" required></label><label>Duration (minutes)<input id="minutes" type="number" min="1" max="720" value="60" required></label></div>
 <h2>Limits per student</h2><div class="grid">
 <label>Prompts<input id="maxPrompts" type="number" required></label>
@@ -19,6 +19,12 @@
 <h2>AI chatbots students may use</h2><div id="bots" class="bots"></div>
 <label>Other AI sites, one per line (they appear above, already ticked)<textarea id="customDomains" rows="2"></textarea></label>
 <button type="submit" id="saveExam">Save exam</button><p id="saveNote" hidden>Stop the exam to change it.</p></form>
+<form id="tagForm"><h2>Automatic detection (exam tag)</h2>
+<p>If you control the exam website, paste one tag into its exam page and no page addresses are needed. When a student presses Start on a page with the tag, the AI panel opens. The same tag works for every later exam.</p>
+<label>Exam website<input id="tagSite" maxlength="300" placeholder="exam.myschool.edu" required></label>
+<button type="submit">Get tag</button>
+<label id="tagBox" hidden>Paste this inside &lt;head&gt; on the exam page<textarea id="tagText" rows="3" readonly></textarea></label>
+<p id="tagDemo" hidden><a target="_blank">Try it on the demo page</a></p></form>
 <h2>Students</h2>
 <div class="actions"><button id="lockAll">Lock all screens</button><button id="unlockAll" class="quiet">Unlock all screens</button></div>
 <div class="scroll"><table><thead><tr><th>Name</th><th>Roll number</th><th>State</th><th>Screen</th><th>Prompts</th><th>Characters</th><th>Last contact</th><th>Warnings</th></tr></thead><tbody id="students"></tbody></table></div>

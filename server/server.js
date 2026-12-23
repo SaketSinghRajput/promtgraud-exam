@@ -35,7 +35,20 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     db.admin = {salt, hash:hashPassword(pw, salt)};
     if (!password) log(`\nNew admin password (shown once): ${pw}\n`);
   }
+  // Signs the tag an exam website puts on its page. It lasts across exams, so a site adds it once.
+  db.tagKey ||= crypto.randomBytes(32).toString('hex');
   flush();
+  const signature = host => crypto.createHmac('sha256', db.tagKey).update(host).digest('base64url');
+  const aiSite = host => G.matchesDomain(host, [...G.DEFAULT_DOMAINS, ...(db.exam?.customDomains || [])]);
+  const tagFor = host => `${Buffer.from(host).toString('base64url')}.${signature(host)}`;
+  // The website a tag was made for, if the page showing it is on that website.
+  function taggedHost(token, pageUrl) {
+    const [encoded, mac, extra] = String(token || '').slice(0, 600).split('.');
+    const host = Buffer.from(encoded || '', 'base64url').toString();
+    let page;
+    try { page = new URL(pageUrl).hostname.replace(/\.+$/, ''); } catch { return null; }
+    return host && mac && extra === undefined && same(mac, signature(host)) && page === host && !aiSite(host) ? host : null;
+  }
 
   const sessions = new Map();
   const failures = new Map(); // key -> {n, until}
@@ -56,7 +69,6 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
       if (bad !== undefined) throw Error(`"${text(bad, 80)}" is not ${what}`);
     }
     const examUrls = [...new Set((Array.isArray(body.examUrls) ? body.examUrls : []).map(G.normalizeExamUrl).filter(Boolean))].slice(0, 20);
-    if (!examUrls.length) throw Error('Add at least one exam page address');
     const customDomains = [...new Set((Array.isArray(body.customDomains) ? body.customDomains : []).map(G.normalizeDomain).filter(Boolean))]
       .filter(d => !G.DEFAULT_DOMAINS.includes(d)).slice(0, 50);
     const all = [...G.DEFAULT_DOMAINS, ...customDomains];
@@ -102,6 +114,10 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     }
 
     if (route === 'GET /api/info') return send(200, {now:now(), exam:publicExam()});
+    if (route === 'POST /api/tag') {
+      const host = taggedHost(body.token, body.url);
+      return host ? send(200, {host}) : send(403, {error:'This page does not carry a valid exam tag'});
+    }
     if (route === 'POST /api/join') {
       const key = 'join:' + ip;
       if (locked(key)) return send(429, {error:'Too many wrong codes. Wait a few minutes.'});
@@ -174,6 +190,12 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     if (!(sessions.get(session) > now())) return send(401, {error:'Sign in'});
     if (route === 'GET /api/admin/state') return send(200, adminState());
     if (route === 'POST /api/admin/logout') { sessions.delete(session); return send(200, {ok:true}); }
+    if (route === 'POST /api/admin/tag') {
+      const host = G.normalizeExamUrl(text(body.site, 300))?.split('/')[0];
+      if (!host) return send(400, {error:'Enter the exam website, for example exam.myschool.edu'});
+      if (aiSite(host)) return send(400, {error:`${host} is an AI site and cannot be an exam website`});
+      return send(200, {host, token:tagFor(host)});
+    }
     try {
       if (route === 'POST /api/admin/exam') {
         if (status() === 'running') throw Error('Stop the running exam before changing it');
@@ -232,9 +254,15 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
       res.writeHead(200, {'Content-Type':`${type}; charset=utf-8`, 'Cache-Control':'no-cache'});
       return res.end(fs.readFileSync(path.join(PUBLIC, name)));
     }
-    if (req.method === 'GET' && url.pathname === '/demo-exam') {
+    // The demo pages: one matched by its address, one by the tag passed to it.
+    if (req.method === 'GET' && ['/demo-exam','/demo-tag'].includes(url.pathname)) {
+      let page = fs.readFileSync(path.join(PUBLIC, 'demo-exam.html'), 'utf8');
+      const token = url.searchParams.get('token') || '';
+      if (url.pathname === '/demo-tag' && /^[\w-]{1,400}\.[\w-]{1,100}$/.test(token)) {
+        page = page.replace('</head>', `<meta name="ai-exam" content="${token}"></head>`).replace('</h1>', '</h1>\n<p><button type="button" data-exam-start>Start exam</button></p>');
+      }
       res.writeHead(200, {'Content-Type':'text/html; charset=utf-8'});
-      return res.end(fs.readFileSync(path.join(PUBLIC, 'demo-exam.html')));
+      return res.end(page);
     }
     api(req, res, url, ip, req.headers['x-forwarded-proto'] === 'https', direct).catch(e => { log(e); if (!res.headersSent) res.writeHead(500); res.end(); });
   });

@@ -115,12 +115,27 @@ Share the folder `dist/student-extension`. Students load it unpacked (steps 2 to
 
 ### 4. Run an exam
 
-1. In the dashboard, enter the exam page address (for example `exam.school.edu/test`), start time, duration, limits and allowed chatbots. Save.
+1. In the dashboard, enter the exam page address (for example `exam.school.edu/test`, or leave it empty if the site carries the [exam tag](#automatic-detection-exam-tag)), start time, duration, limits and allowed chatbots. Save.
 2. Give students the join code. Each opens the exam page or the extension icon and enters name, roll number and code.
 3. At the start time, or when you press **Start now**, the limits begin for each student as soon as their exam page is open. A drawer on the exam page shows time and prompts left, with a button (shown only while the exam is running) for each allowed chatbot. The chatbot opens inside the drawer, which widens to make room; **Back** returns to the status view and keeps the conversation. Students must sign in to their chatbots in Chrome **before the exam starts**; the panel uses that sign-in, and signing in inside the panel does not work. A chat in the panel cannot open new tabs or windows, so students stay on the exam page.
 4. **Stop exam** lifts the limits and the screen locks. Changes reach students within about 30 seconds.
 5. A roll number can be joined only once. If a student changes computer or reinstalls, press **Allow rejoin** beside their name, then they join again.
 6. Every new test starts with fresh limits: prompts and characters used go back to zero and earlier locks or unlocks are forgotten. **+5 minutes** continues the same test. Warnings are kept until you press **Remove all students**.
+
+### Automatic detection (exam tag)
+
+If you control the exam website, you do not need to enter its page addresses. In the dashboard, under **Automatic detection**, enter the website (for example `exam.school.edu`), press **Get tag**, and paste the result into `<head>` on the exam page:
+
+```html
+<meta name="ai-exam" content="...">
+```
+
+When a student presses a button starting with "Start", "Begin" or "Resume" (or any element marked `data-exam-start`) on a tagged page, the extension sends the tag and the website's address to your server. If the server signed that tag for that website, the drawer opens and the website counts as an exam website until the exam ends, including its later pages.
+
+- Nothing happens before that press. Pressing **Start now** in the dashboard does not reach a student who is on a tagged page until they press Start there, unless the address is also listed.
+- A click made by the page's own script does not count.
+- The tag is not secret, but it works only on the website it was made for. The same tag serves every later exam, as long as `server/data` is kept.
+- A website you do not control cannot be tagged; enter its address instead. A short address such as `exam.school.edu/user/attempt` covers every page under it.
 
 ### Screen lock
 
@@ -166,6 +181,7 @@ ChatGPT, Claude, Gemini, Copilot, Perplexity, Poe, Grok, DeepSeek, Le Chat, Meta
 - `node tests/exam.cjs` — alpha test of exam mode against local fake chat pages (not live AI services). Takes about a minute.
 - `node tests/server.cjs` — exam server: sign-in, lockout, joining, usage records, start and stop. Node.js only.
 - `node tests/central.cjs` — the admin panel and a packed student copy together in the browser.
+- `node tests/tag.cjs` — an exam website found by its tag, with no exam address saved.
 - `node tests/attacks.cjs` — ways a student might try to get around the limits. Takes about two minutes.
 - `node tests/integration.cjs` — browser test of blocking mode: extension loading, UI interception, ordinary forms, policy changes and network blocking against a local server.
 
@@ -181,7 +197,7 @@ An end user can switch off or remove this unpacked extension. For a company/scho
 
 ## Privacy
 
-The extension requests access to HTTP(S) pages to detect chat controls. In blocking mode it examines control metadata and send-button labels, not the value of the prompt. In exam mode it also measures the length of typed and pasted text and keeps the time and length of each counted prompt; the text itself is never stored or sent. Settings, custom domain names, a numeric blocked-action count, the exam usage record and a salted hash of the examiner PIN remain in Chrome's local extension storage. Standalone use involves no server, account or telemetry. A student copy sends its examiner's server the name, roll number, join code, prompt counts, times and lengths, whether the exam page has been seen, whether the screen is locked and how often the student tried to leave; never prompt text or browsing history.
+The extension requests access to HTTP(S) pages to detect chat controls. In blocking mode it examines control metadata and send-button labels, not the value of the prompt. In exam mode it also measures the length of typed and pasted text and keeps the time and length of each counted prompt; the text itself is never stored or sent. Settings, custom domain names, a numeric blocked-action count, the exam usage record and a salted hash of the examiner PIN remain in Chrome's local extension storage. Standalone use involves no server, account or telemetry. A student copy sends its examiner's server the name, roll number, join code, prompt counts, times and lengths, whether the exam page has been seen, whether the screen is locked and how often the student tried to leave; never prompt text or browsing history. When Start is pressed on a page with an exam tag, it also sends the tag and that website's address (not the page's path).
 
 ## Files
 

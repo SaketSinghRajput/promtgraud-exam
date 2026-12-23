@@ -142,7 +142,12 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
   }
   if (message.type === 'lock' && sender.tab) {
     // Seeing the exam page first turns the limits on, so the lock can engage at once.
-    serverUrl().then(async url => { if (!url) return; await examSeen(sender.url); await armLock(sender.tab); })
+    serverUrl().then(async url => {
+      if (!url) return;
+      // A bad or unreachable tag must not stop the lock on a page listed by its address.
+      if (message.token && sender.frameId === 0) await adoptTag(message.token, sender.url).catch(console.error);
+      await examSeen(sender.url); await armLock(sender.tab);
+    })
       .then(()=>respond({ok:true}),()=>respond({ok:false}));
     return true;
   }

@@ -25,7 +25,7 @@ const createServer=require('../server/server.js');
   await check('sign in sets a protected cookie',async()=>{const r=await call('/api/admin/login',{password:'correct-horse-1'},{'X-Forwarded-Proto':'https'});assert.equal(r.status,200);
     const c=r.headers.get('set-cookie');for(const flag of ['HttpOnly','SameSite=Strict','Secure'])assert.ok(c.includes(flag),flag);admin={Cookie:c.split(';')[0]};});
   await check('form-encoded posts are refused',async()=>{assert.equal((await call('/api/admin/stop','a=1',{...admin,'Content-Type':'text/plain'})).status,415);});
-  await check('bad exam settings are rejected',async()=>{for(const bad of [{examUrls:[]},{bots:[]},{examUrls:['chatgpt.com']},{minutes:0},{startAt:'x'}])assert.equal((await call('/api/admin/exam',{...plan,...bad},admin)).status,400,JSON.stringify(bad));});
+  await check('bad exam settings are rejected',async()=>{for(const bad of [{bots:[]},{examUrls:['chatgpt.com']},{minutes:0},{startAt:'x'}])assert.equal((await call('/api/admin/exam',{...plan,...bad},admin)).status,400,JSON.stringify(bad));});
   await check('exam is saved with clamped limits',async()=>{const r=await call('/api/admin/exam',{...plan,limits:{maxPrompts:99999}},admin);assert.equal(r.status,200);assert.ok(r.data.exam.limits.maxPrompts<99999);
     await call('/api/admin/exam',plan,admin);exam=(await call('/api/info')).data.exam;assert.equal(exam.limits.maxPrompts,3);assert.equal(exam.endAt-exam.startAt,30*60000);});
   await check('joining needs the code',async()=>{assert.equal((await call('/api/join',{joinCode:'AAAAAAAA',name:'A',studentId:'1'})).status,403);
@@ -73,6 +73,16 @@ const createServer=require('../server/server.js');
     await call('/api/admin/stop',{},admin);});
   await check('bad entries and finished times are refused when saving',async()=>{for(const change of [{examUrls:['exam.example.com','http//school exam']},{customDomains:['my bot']},{startAt:clock-2*3600e3}])assert.equal((await call('/api/admin/exam',{...plan,...change},admin)).status,400);});
   await check('an ID stays taken after the exam is over',async()=>{const code=(await call('/api/admin/state',undefined,admin)).data.joinCode;assert.equal((await call('/api/join',{joinCode:code,name:'Somebody Else',studentId:'S1'})).status,409);});
+  await check('an exam website tag is accepted only on the website it was made for',async()=>{
+    assert.equal((await call('/api/admin/tag',{site:'exam.school.edu'})).status,401);
+    for(const site of ['','chatgpt.com'])assert.equal((await call('/api/admin/tag',{site},admin)).status,400,site);
+    const {host,token:tag}=(await call('/api/admin/tag',{site:'https://Exam.School.edu/test/42'},admin)).data;assert.equal(host,'exam.school.edu');
+    assert.deepEqual((await call('/api/tag',{token:tag,url:'https://exam.school.edu'})).data,{host});
+    const [name,sig]=tag.split('.');
+    for(const body of [{token:tag,url:'https://evil.example'},{token:tag,url:'https://exam.school.edu.evil.example'},{token:Buffer.from('evil.example').toString('base64url')+'.'+sig,url:'https://evil.example'},{token:name+'.forged',url:'https://exam.school.edu'},{token:'rubbish',url:'https://exam.school.edu'},{url:'nonsense'}])
+      assert.equal((await call('/api/tag',body)).status,403,JSON.stringify(body));
+  });
+  await check('an exam can be saved without any exam link',async()=>{const r=await call('/api/admin/exam',{...plan,examUrls:[],startAt:clock+60000},admin);assert.equal(r.status,200);assert.deepEqual(r.data.exam.examUrls,[]);});
   await check('oversized and malformed bodies are refused',async()=>{assert.equal((await call('/api/join','{"a":"'+'x'.repeat(70000)+'"}').catch(()=>({status:413}))).status,413);assert.equal((await call('/api/join','{')).status,400);assert.equal((await call('/api/join','null')).status,400);});
   await check('only listed files are served',async()=>{for(const p of ['/../server.js','/%2e%2e/server.js','/data/state.json','/server.js','/__proto__','/constructor'])assert.ok((await fetch(base+p)).status>=400,p);
     const r=await fetch(base+'/');assert.equal(r.status,200);assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);});

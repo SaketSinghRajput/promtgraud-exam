@@ -114,6 +114,17 @@ $('examForm').addEventListener('submit', e => {
     bots:[...$('bots').querySelectorAll('input:checked')].map(b => b.value),
     limits:Object.fromEntries(LIMITS.map(id => [id, Number($(id).value)]))}, 'Exam saved.');
 });
+$('tagForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    const {host, token} = await call('tag', {site:$('tagSite').value});
+    $('tagText').value = `<meta name="ai-exam" content="${token}">`; $('tagBox').hidden = false;
+    // The demo page lives on this server, so it only accepts a tag made for this server's address.
+    $('tagDemo').hidden = host !== location.hostname;
+    $('tagDemo').firstElementChild.href = '/demo-tag?token=' + token;
+    message(`Tag for ${host} is ready.`);
+  } catch (err) { message(explain(err), true); }
+});
 $('start').onclick = () => dirty ? message('Save your changes first.', true) : act('start', {}, 'Exam started. Students follow within about 30 seconds.');
 $('stop').onclick = () => confirm('Stop the exam for everyone now?') && act('stop', {}, 'Exam stopped.');
 $('extend').onclick = () => act('extend', {minutes:5}, 'Added 5 minutes.');

@@ -319,10 +319,13 @@
   // Pressing Start on the exam page locks the browser to it. Only a real press counts, not one made by a script.
   const STARTS = /^\s*(?:start|begin|resume)\b/i;
   function startPressed(e) {
-    if (!e.isTrusted || !G.matchesExamUrl(location.href,settings.examUrls)) return;
+    if (!e.isTrusted) return;
+    // An exam website can mark its page with a tag instead of being listed by address.
+    const token=window===window.top && document.querySelector('meta[name="ai-exam" i]')?.getAttribute('content');
+    if (!token && !G.matchesExamUrl(location.href,settings.examUrls)) return;
     const control=firstMatch(e,'button,a,[role="button"],input[type="submit" i],input[type="button" i]');
     const label=control && [control.textContent,control.value,control.getAttribute('aria-label')].some(t=>STARTS.test(String(t||'').slice(0,60)));
-    if (label) chrome.runtime.sendMessage({type:'lock'}).catch(()=>{});
+    if (label || path(e).some(el=>el.matches('[data-exam-start]'))) chrome.runtime.sendMessage({type:'lock',...(token?{token}:{})}).catch(()=>{});
   }
   window.addEventListener('click',startPressed,true);
   chrome.runtime.onMessage?.addListener(message=>{

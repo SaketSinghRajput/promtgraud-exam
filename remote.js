@@ -1,10 +1,12 @@
 /* Managed (student) mode: the exam server decides when limits apply. Loaded by background.js. */
 'use strict';
-const remoteDefaults = {token:null, instance:null, student:null, exam:null, offset:0, error:null, syncedAt:0, latched:null, stateFor:null, signedOut:false, screen:'auto'};
+const remoteDefaults = {token:null, instance:null, student:null, exam:null, offset:0, error:null, syncedAt:0, latched:null, stateFor:null, signedOut:false, screen:'auto', tagged:null};
 async function getRemote() {
   const {remote} = await chrome.storage.local.get('remote');
   const value = {...remoteDefaults, ...remote};
   if (!value.instance) { value.instance = crypto.randomUUID(); await chrome.storage.local.set({remote:value}); }
+  // Websites recognised by their exam tag count as exam pages, for that sitting only.
+  if (value.exam && value.tagged?.examId === value.exam.id) value.exam = {...value.exam, examUrls:[...new Set([...value.exam.examUrls, ...value.tagged.hosts])]};
   return value;
 }
 async function serverUrl() {
@@ -92,6 +94,20 @@ function sync() {
 let lastTick = 0;
 function tick() { if (Date.now() - lastTick < 5000) return Promise.resolve(); lastTick = Date.now(); return sync(); }
 
+/* Start was pressed on a page with an exam tag. The server says whether the tag belongs to that website. */
+async function adoptTag(token, pageUrl) {
+  const before = await getRemote();
+  if (!before.exam || Date.now() - before.syncedAt > 10000) await sync();
+  // Only the website's address is sent, not the page's path.
+  const {host} = await request('/api/tag', {token:String(token).slice(0, 600), url:new URL(pageUrl).origin});
+  await serialized(async () => {
+    const remote = await getRemote(), {exam} = remote;
+    if (!exam || Date.now() + remote.offset >= exam.endAt) return;
+    const hosts = remote.tagged?.examId === exam.id ? remote.tagged.hosts : [];
+    await chrome.storage.local.set({remote:{...remote, tagged:{examId:exam.id, hosts:[...new Set([...hosts, host])]}}});
+    await reconcile();
+  });
+}
 /* A frame or tab reports that it is showing something; start the limits if it is the exam page. */
 async function examSeen(url) {
   const remote = await getRemote();
