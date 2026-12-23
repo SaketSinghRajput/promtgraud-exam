@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PromptGuard Admin</title><link rel="stylesheet" href="admin.css"></head>
+<body>
+<header><h1>PromptGuard Exam Admin</h1><button id="logout" hidden>Sign out</button></header>
+<form id="login" hidden><h2>Sign in</h2><label>Admin password<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>
+<main id="app" hidden>
+<section class="bar"><div><strong id="status">—</strong><span id="clock"></span></div>
+<div class="actions"><button id="start">Start now</button><button id="extend">+5 minutes</button><button id="stop" class="danger">Stop exam</button></div></section>
+<section class="join"><div>Join code <code id="joinCode">—</code></div><button id="newCode" class="quiet">New code</button></section>
+<form id="examForm"><h2>Exam</h2>
+<label>Title<input id="title" maxlength="100" placeholder="Physics mid-term"></label>
+<label>Exam page addresses, one per line<textarea id="examUrls" rows="3" required placeholder="exam.myschool.edu/test&#10;docs.google.com/forms"></textarea></label>
+<div class="grid"><label>Starts<input id="startAt" type="datetime-local" required></label><label>Duration (minutes)<input id="minutes" type="number" min="1" max="720" value="60" required></label></div>
+<h2>Limits per student</h2><div class="grid">
+<label>Prompts<input id="maxPrompts" type="number" required></label>
+<label>Characters per prompt<input id="maxChars" type="number" required></label>
+<label>Characters in total<input id="totalChars" type="number" required></label>
+<label>Seconds between prompts<input id="cooldownSeconds" type="number" required></label>
+<label>Pasted characters per prompt<input id="maxPaste" type="number" required></label></div>
+<h2>AI chatbots students may use</h2><div id="bots" class="bots"></div>
+<label>Other AI sites, one per line (they appear above, already ticked)<textarea id="customDomains" rows="2"></textarea></label>
+<button type="submit" id="saveExam">Save exam</button><p id="saveNote" hidden>Stop the exam to change it.</p></form>
+<h2>Students</h2>
+<div class="actions"><button id="lockAll">Lock all screens</button><button id="unlockAll" class="quiet">Unlock all screens</button></div>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Roll number</th><th>State</th><th>Screen</th><th>Prompts</th><th>Characters</th><th>Last contact</th><th>Warnings</th></tr></thead><tbody id="students"></tbody></table></div>
+<div class="actions"><button id="csv" class="quiet">Download CSV</button><button id="clear" class="quiet">Remove all students</button></div>
+</main>
+<div id="message" role="status" aria-live="polite"></div>
+<script src="admin.js"></script>
+</body></html>

@@ -1,0 +1,8 @@
+dist/
+server/data/
+.claude/
+node_modules/
+Screenshot*.png
+*.zip
+*.log
+.env

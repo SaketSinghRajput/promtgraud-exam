@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PromptGuard</title><link rel="stylesheet" href="popup.css"></head>
+<body><header><img src="icons/48.png" alt="" width="40" height="40"><div><h1>PromptGuard</h1><p>AI submission control</p></div></header>
+<main><section class="hero" id="hero"><div><div id="status" class="status">Checking protection…</div><p id="statusDetail">Loading your browser policy</p></div><label class="switch" aria-label="Enable protection"><input id="enabled" type="checkbox" disabled><span></span></label></section>
+<section class="stats"><div><span class="number" id="count">—</span><span>Blocked send attempts</span></div><div><span class="number" id="domainCount">—</span><span>Configured domains</span></div></section>
+<h2>Open-book exam</h2><section class="exam"><div id="examStatus" class="examStatus">AI is allowed, with limits.</div><form id="examForm"><div class="limits">
+<label>Prompts<input id="maxPrompts" type="number" min="1" max="100" required></label>
+<label>Characters per prompt<input id="maxChars" type="number" min="50" max="4000" required></label>
+<label>Characters in total<input id="totalChars" type="number" min="100" max="50000" required></label>
+<label>Wait between (seconds)<input id="cooldownSeconds" type="number" min="0" max="600" required></label>
+<label>Largest paste<input id="maxPaste" type="number" min="0" max="4000" required></label></div>
+<div class="row"><input id="pin" type="password" autocomplete="off" placeholder="Examiner PIN (6+ characters)" aria-label="Examiner PIN"><button type="submit" id="examBtn" disabled>Start exam</button></div></form></section>
+<h2>Protection settings</h2><section class="settings"><label class="setting"><div><strong>Network enforcement</strong><small>Block write requests and new socket connections from configured domains. May disrupt site features.</small></div><span class="switch"><input id="strict" type="checkbox" disabled><span></span></span></label><label class="setting"><div><strong>Detect other AI chats</strong><small>Block likely AI message composers on other websites. Best effort.</small></div><span class="switch"><input id="detectUnknown" type="checkbox" disabled><span></span></span></label></section>
+<h2>Additional domains</h2><form id="domainForm"><input id="domainInput" type="text" placeholder="ai.example.com" aria-label="Add chatbot domain" required><button type="submit" id="addBtn" disabled>Add</button></form><div id="domainList" class="domains"></div><div id="message" role="status" aria-live="polite"></div>
+<details><summary>Built-in coverage <span id="builtInCount"></span></summary><div id="builtInList" class="builtin"></div></details>
+</main><footer><span class="dot"></span> No prompt text is collected or uploaded.</footer><script src="config.js"></script><script src="common.js"></script><script src="popup.js"></script></body></html>

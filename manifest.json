@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "PromptGuard — AI Prompt Blocker",
+  "short_name": "PromptGuard",
+  "version": "1.6.0",
+  "description": "Prevent AI prompt submission on configured chatbot sites and detect common AI composers elsewhere.",
+  "minimum_chrome_version": "132",
+  "permissions": ["storage", "declarativeNetRequest", "alarms", "scripting", "cookies"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"},
+  "storage": {"managed_schema": "managed-schema.json"},
+  "web_accessible_resources": [{"resources": ["panel.html"], "matches": ["http://*/*","https://*/*"]}],
+  "action": {"default_popup": "popup.html", "default_title": "PromptGuard", "default_icon": {"16":"icons/16.png","32":"icons/32.png","48":"icons/48.png","128":"icons/128.png"}},
+  "icons": {"16":"icons/16.png","32":"icons/32.png","48":"icons/48.png","128":"icons/128.png"},
+  "content_scripts": [{"matches":["http://*/*","https://*/*"],"js":["common.js","content.js"],"run_at":"document_start","all_frames":true,"match_origin_as_fallback":true}]
+}
