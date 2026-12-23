@@ -80,7 +80,15 @@ The design follows Safe Exam Browser with SEB Server: one central configuration 
 
 ### 1. Start the admin panel
 
-Install Node.js 20 or newer, then double-click `start-admin.cmd` (or run `node server/server.js`). The first run prints an admin password once; keep it. Open `http://localhost:8787`. Lost it: `node server/server.js --reset-password`.
+Install Node.js 20 or newer, then double-click `start-admin.cmd`. On any Windows computer it:
+
+- asks before turning on public access, if Tailscale is installed and signed in
+- builds `dist/PromptGuard-student.zip` for that computer's address
+- starts the exam server and opens the admin page
+
+Each computer has its own admin password, join code, exam data and student zip.
+
+To run only the server: `node server/server.js`. The first run prints an admin password once; keep it. Open `http://localhost:8787`. Lost it: `node server/server.js --reset-password`.
 
 The window also shows a "Same network" address for devices on your Wi-Fi. If Windows asks about the firewall, allow private networks only.
 
