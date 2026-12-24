@@ -31,12 +31,16 @@ async function applyPolicy(value) {
 }
 async function init() {
   if (await startRemote()) {
-    // A student copy stays idle until the server says an exam is on.
+    // A student copy stays idle until the student is inside a test.
     await serialized(async () => { const {settings} = await chrome.storage.local.get('settings'); await applyPolicy(settings || {enabled:false}); });
     await sync();
   } else await serialized(async () => applyPolicy(await getSettings()));
 }
-chrome.runtime.onInstalled.addListener(() => { init().catch(console.error); });
+chrome.runtime.onInstalled.addListener(details => {
+  init().catch(console.error);
+  // A new student copy opens on the welcome board, once. Updates and browser restarts do not.
+  if (details.reason === 'install') serverUrl().then(url => url && chrome.tabs.create({url:chrome.runtime.getURL('panel.html#welcome')})).catch(console.error);
+});
 chrome.runtime.onStartup.addListener(() => { init().catch(console.error); });
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'exam-lock') init().catch(console.error); });
 
@@ -134,25 +138,30 @@ chrome.runtime.onMessage.addListener((message,sender,respond) => {
     }).then(data=>respond({ok:true,...data}),e=>respond({ok:false,error:String(e.message||e)}));
     return true;
   }
-  if (['panel-state','join','open-bot'].includes(message.type)) {
+  if (['panel-state','register','login','logout','open-bot'].includes(message.type)) {
     if (!sender.url?.startsWith(chrome.runtime.getURL(''))) { respond({ok:false,error:'Not an extension page'}); return; }
-    const task = message.type === 'join' ? join(message).then(()=>({})) : message.type === 'open-bot' ? openBot(message.domain, sender.tab) : panelState();
+    const account = {register, login, logout:signOut}[message.type];
+    const task = account ? account(message).then(()=>({})) : message.type === 'open-bot' ? openBot(message.domain, sender.tab) : panelState();
     task.then(data=>respond({ok:true,...data}),e=>respond({ok:false,error:String(e.message||e)}));
     return true;
   }
-  if (message.type === 'lock' && sender.tab) {
-    // Seeing the exam page first turns the limits on, so the lock can engage at once.
+  if (['question','noquestion','submitted','page','tick'].includes(message.type) && sender.tab) {
     serverUrl().then(async url => {
       if (!url) return;
-      // A bad or unreachable tag must not stop the lock on a page listed by its address.
-      if (message.token && sender.frameId === 0) await adoptTag(message.token, sender.url).catch(console.error);
-      await examSeen(sender.url); await armLock(sender.tab);
-    })
-      .then(()=>respond({ok:true}),()=>respond({ok:false}));
-    return true;
-  }
-  if (message.type === 'tick' && sender.tab) {
-    serverUrl().then(url => url && examSeen(sender.url)).then(()=>respond({ok:true}),()=>respond({ok:false}));
+      if (message.type === 'tick') return tick();
+      // A question or Submit counts in any frame of the platform; where the tab is, only the page itself says.
+      if (sender.frameId !== 0 && !['question','submitted'].includes(message.type)) return;
+      if (message.type === 'submitted') return submitPressed(sender.tab.id, sender.tab.url || sender.url, message.whole === true, message.shown === true);
+      // sender.url stays at the address the document was loaded with; a single-page site moves on without one.
+      const at = sender.frameId === 0 && sender.tab.url || sender.url;
+      if (message.type === 'page') return pageShown(at, String(message.from || ''), sender.tab.id);
+      if (message.type === 'noquestion') return questionGone(at, message.done === true, sender.tab.id);
+      const began = await questionShown(at, sender.tab.id);
+      // Also holds the tab when this test was taken over from the server and no tab is held yet.
+      const {test} = await getRemote();
+      if (test && (await getLock())?.testId !== test.id) await armLock(sender.tab);
+      if (began) await sync();
+    }).then(()=>respond({ok:true}),()=>respond({ok:false}));
     return true;
   }
   if (message.type === 'guard' && sender.tab) {

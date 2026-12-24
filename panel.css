@@ -1,5 +1,5 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;padding:14px;width:320px;max-width:100%;min-height:200px;font:14px/1.45 system-ui,sans-serif;background:#f7f9f8;color:#15362a}
+body{margin:0 auto;padding:14px;width:320px;max-width:100%;min-height:200px;font:14px/1.45 system-ui,sans-serif;background:#f7f9f8;color:#15362a}
 h1{font-size:16px;margin:0 0 10px}h2{font-size:13px;margin:16px 0 2px}
 .status{background:#163a2b;color:#fff;border-radius:10px;padding:10px 12px;font-weight:700}
 .status.active{background:#92400e}p{margin:8px 0}.hint{font-size:12px;color:#5b6f66}
@@ -9,8 +9,12 @@ button{width:100%;padding:9px;border:0;border-radius:8px;background:#0b7550;colo
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .stats div{background:#fff;border:1px solid #dbe5df;border-radius:10px;padding:8px 10px}.stats b{display:block;font-size:22px}.stats span{font-size:12px}
 #message{color:#8a1c12}
+.check input{display:inline;width:auto;margin:0 4px 0 0}
+a.button{display:block;text-align:center;text-decoration:none;padding:9px;border-radius:8px;background:#e3ece7;color:#15362a;font-weight:600}
+button.link{background:none;color:#0b7550;text-decoration:underline;font-weight:400;font-size:13px}
+.warning{background:#fdecea;color:#8a1c12;border-radius:8px;padding:8px 10px;font-size:12px}
 body.chatting{width:auto;height:100vh;display:flex;flex-direction:column;padding:8px;overflow:hidden}
-.chatting h1,.chatting h2,.chatting #detail,.chatting #join,.chatting #bots,.chatting #who,.chatting #rules{display:none}
+.chatting h1,.chatting h2,.chatting #detail,.chatting #welcome,.chatting #register,.chatting #signin,.chatting #signOut,.chatting #bots,.chatting #who,.chatting #rules{display:none}
 .chatting .status{padding:6px 10px;font-size:13px}.chatting .stats{margin-top:6px}.chatting .stats div{padding:4px 8px}.chatting .stats b,.chatting .stats span{display:inline}.chatting .stats b{font-size:15px;margin-right:4px}
 .chatting p{margin:4px 0}.chatting #message:empty{display:none}
 #chat{flex:1;min-height:0;display:flex;flex-direction:column;order:1}

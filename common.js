@@ -48,30 +48,67 @@
       return host;
     } catch { return null; }
   }
-  // An exam page is written as host plus an optional path prefix, e.g. exam.school.edu/test
-  function normalizeExamUrl(raw) {
-    const value = String(raw || '').trim();
-    if (!value) return null;
-    try {
-      const url = new URL(value.includes('://') ? value : `https://${value}`);
-      if (!['https:','http:'].includes(url.protocol) || url.username || url.password) return null;
-      const host = url.hostname.replace(/\.$/, '');
-      if (!normalizeDomain(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
-      return host + url.pathname.replace(/\/+$/, '');
-    } catch { return null; }
-  }
   // Spellings a server treats as the same page must match: trailing dot, percent-encoding, letter case.
   const plainHost = host => String(host || '').toLowerCase().replace(/\.+$/, '');
   const plainPath = path => String(path).replace(/%([0-9a-f]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16))).replace(/\/{2,}/g, '/').toLowerCase();
-  function matchesExamUrl(href, list) {
+  // On a test platform, the words in an address say what the page is. Only whole words count.
+  const LIST_PAGE = /^(practices?|tests|exams|quizzes|assessments|attempts)$/;
+  const RESULT_PAGE = /^(results?|scorecard|report|submitted|completed|thank-?you|analysis)$/;
+  const word = part => part.replace(/\.(php|html?|jsp|aspx)$/, '');
+  function pageOf(href, platforms) {
     let url;
-    try { url = new URL(href); } catch { return false; }
-    if (!['https:','http:'].includes(url.protocol)) return false;
-    return (list || []).some(entry => {
-      const slash = entry.indexOf('/'), host = slash < 0 ? entry : entry.slice(0, slash), prefix = slash < 0 ? '' : entry.slice(slash);
-      const path = plainPath(url.pathname), want = plainPath(prefix);
-      return plainHost(url.hostname) === plainHost(host) && (!want || path === want || path.startsWith(want + '/'));
-    });
+    try { url = new URL(href); } catch { return null; }
+    const host = plainHost(url.hostname);
+    if (!['https:','http:'].includes(url.protocol) || !matchesDomain(host, platforms || [])) return null;
+    const parts = plainPath(url.pathname).split('/').filter(Boolean);
+    return {host, parts, result:parts.some(p => RESULT_PAGE.test(word(p)))};
+  }
+  const listPage = (href, platforms) => LIST_PAGE.test(word(pageOf(href, platforms)?.parts.at(-1) || ''));
+  const resultPage = (href, platforms) => !!pageOf(href, platforms)?.result;
+  // One attempt at a test, e.g. /test/attempt/81: host and path up to the attempt's number.
+  function attemptKey(href, platforms) {
+    const page = pageOf(href, platforms), i = page ? page.parts.indexOf('attempt') : -1;
+    return i >= 0 && !page.result && page.parts[i + 1] ? `${page.host}/${page.parts.slice(0, i + 2).join('/')}` : null;
+  }
+  /* What tells a test question apart from a list, details, course or result page: always more than
+     one signal. It reads the page on the student's own computer; none of it is sent or stored. */
+  const REVIEW = /^\s*(correct|right) answer\s*(:|$)|\b(your score|you scored|marks obtained)\b\s*[:\-]?\s*\d/im;
+  // Also the label of an unanswered short-answer box, so it means a review only where nothing can be answered.
+  const ANSWERED = /^\s*your answer\s*(:|$)/im;
+  const FINISHED = /\b(test|exam|assessment|quiz) (has been|was) (successfully )?(submitted|completed)\b|\b(test|exam|assessment|quiz) (submitted|completed) successfully\b|\bsuccessfully (submitted|completed) (the|your) (test|exam|assessment|quiz)\b|\bthank you for (taking|attempting|completing)\b/i;
+  const finishedText = text => FINISHED.test(text);
+  // A line that asks something, numbered or not.
+  const ASKS = /^\s*(?:(?:q(?:uestion)?\s*\.?\s*)?\d{1,3}\s*[.):]\s*)?(?:(?:which|what|why|how|who|when|where|select|choose|pick|explain|describe|discuss|define|state|calculate|evaluate|identify|compare|write|fill in|match|solve|prove|derive)\b.*\s.+|.*[?？]\s*(?:[([]?\s*\d+\s*marks?\s*[)\]]?)?\s*$)/i;
+  const NUMBERED = /^\s*(?:q(?:uestion)?\s*\.?\s*)?\d{1,3}\s*[.):]/i;
+  const TEST_WORDS = /\b(test|quiz|exam|examination|assessment|mcqs?|marks?|answer all)\b|परीक्षा|प्रश्न/i;
+  // Forms and lists that have radio buttons, answer boxes or page numbers of their own.
+  const NOT_A_TEST = /\b(complete your profile|edit (your )?profile|profile setup|registration form|survey|feedback form|date of birth|gender|problem list|all problems|send us a message|contact us|how can we help|ask (a |your )?doubt|raise (a )?(doubt|ticket|query)|support (ticket|request)|system (check|compatibility)|before (the|your) (test|exam|assessment)|(your|my) (tests|assessments|exams|quizzes)|i have read|declaration)\b/i;
+  function isQuestion({text = '', buttons = [], choices, radios, field, essay, editor, listed}) {
+    const has = words => buttons.some(b => words.test(b));
+    const counter = /\b(question|q)\s*\.?\s*(no\.?|number|#)?\s*\d{1,3}\s*(of|\/|out of)\s*\d{1,3}\b/i.test(text)
+      || /प्रश्न\s*(संख्या\s*)?\d{1,3}\s*(\/|of|में से)\s*\d{1,3}/.test(text);
+    const next = has(/^\s*(next\b|अगला)/i), send = has(/^\s*(submit\b(?!\s*feedback)|सबमिट|जमा करें)/i);
+    const answering = has(/^\s*(mark for review|save\s*(&|and)\s*next|clear (response|selection|answer)|(submit|end|finish) (the )?(test|exam|assessment|quiz))\b/i);
+    const moving = answering || next || has(/^\s*(previous\b|prev\b|पिछला)/i);
+    const parts = !editor ? 0 : [/problem statement/i, /\bconstraints\b/i, /\bsample (input|output)\b/i, /\b(input|output) format\b/i, /\bexample\s*\d/i].filter(r => r.test(text)).length;
+    const run = !!editor && has(/^\s*(run|compile)\b/i);
+    // A problem with an editor, Run and Submit is being worked on, whatever words it contains.
+    if (run && send && (counter || parts || /^\s*description\s*$/im.test(text))) return true;
+    if (REVIEW.test(text) || (ANSWERED.test(text) && !choices && !field && !editor)) return false;
+    if (editor && (run || send) && (counter || parts >= 2 || (parts && send))) return true;
+    if (counter && (choices || field || moving)) return true;
+    if (choices && answering) return true;
+    if (radios && moving && /^\s*(question|q)\s*\.?\s*(no\.?|number|#)?\s*\d{1,3}\b/im.test(text)) return true;
+    // The signs below are weaker, so the words on the page have to read like a test as well.
+    if (listed || NOT_A_TEST.test(text)) return false;
+    const asked = text.split('\n').filter(line => line.length <= 500 && ASKS.test(line));
+    const testing = TEST_WORDS.test(text);
+    // A multiple choice question that is not numbered "Question N": options with both Next and Submit, or a bare "3 / 30".
+    if (radios && (asked.length || testing) && ((next && send) || (moving && /^\s*\d{1,3}\s*\/\s*\d{1,3}\s*$/m.test(text)))) return true;
+    // Every question on one page.
+    if (choices && send && asked.length >= 2 && (testing || asked.filter(line => NUMBERED.test(line)).length >= 2)) return true;
+    // One written question with an answer box.
+    return !!essay && send && asked.length > 0 && testing;
   }
   function normalizeSettings(value = {}) {
     const hosts = list => (Array.isArray(list) ? list : []).map(normalizeDomain).filter(Boolean);
@@ -81,7 +118,7 @@
       enabled: value.enabled !== false,
       strict: value.strict !== false,
       detectUnknown: value.detectUnknown !== false,
-      examUrls: (Array.isArray(value.examUrls) ? value.examUrls : []).map(normalizeExamUrl).filter(Boolean),
+      platforms: hosts(value.platforms),
       blockedDomains: hosts(value.blockedDomains),
       allowedDomains: hosts(value.allowedDomains),
       customDomains: [...new Set((Array.isArray(value.customDomains) ? value.customDomains : []).map(normalizeDomain).filter(Boolean))].filter(d => !DEFAULT_DOMAINS.includes(d)).slice(0, 200)
@@ -124,5 +161,5 @@
       {id:2, priority:1, action:{type:'block'}, condition:{initiatorDomains, resourceTypes:['websocket','webtransport']}}
     ];
   }
-  globalThis.PromptGuard = {normalizeExamUrl,matchesExamUrl,EXAM_DEFAULTS,EXAM_RANGES,LOCK_GRACE_MS,normalizeExam,normalizeExamState,exhausted,checkPrompt,DEFAULT_DOMAINS,DEFAULTS,normalizeDomain,normalizeSettings,domains,matchesDomain,notAllowed,makeRules,frameRule};
+  globalThis.PromptGuard = {isQuestion,finishedText,listPage,resultPage,attemptKey,EXAM_DEFAULTS,EXAM_RANGES,LOCK_GRACE_MS,normalizeExam,normalizeExamState,exhausted,checkPrompt,DEFAULT_DOMAINS,DEFAULTS,normalizeDomain,normalizeSettings,domains,matchesDomain,notAllowed,makeRules,frameRule};
 })();

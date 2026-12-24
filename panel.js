@@ -1,9 +1,12 @@
-/* Student view, shown in the toolbar popup and in the drawer over the exam page. Read-only apart from joining. */
+/* Student view, shown in the toolbar popup and in the drawer over the exam page. Read-only apart from the account forms. */
 const $ = id => document.getElementById(id);
-const span = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 let botKey = '';
 let chatting = '';
 const inDrawer = window.parent !== window; // the toolbar popup cannot hold a chat
+// The welcome board is only for the tab opened on install, never for the drawer over a page.
+let welcome = !inDrawer && location.hash === '#welcome';
+let form = 'register';
+let seenSignOut = false;
 // After an update Chrome can keep running the old background script, which cannot serve this panel.
 const STALE = 'PromptGuard was updated. Open chrome://extensions, press reload on PromptGuard, then refresh this page.';
 function showChat(domain) {
@@ -37,29 +40,42 @@ $('reload').onclick = async () => {
   if (r.ok && r.url) f.src = r.url; else $('message').textContent = r.ok ? STALE : r.error;
 };
 function render(v) {
-  const e = v.exam, now = Date.now() + v.offset;
-  const phase = !e ? 'none' : now >= e.endAt ? 'ended' : now < e.startAt ? 'scheduled' : v.active ? 'active' : 'running';
-  $('status').textContent = {none:'No exam scheduled', ended:'Exam finished', scheduled:'Starts in ' + (e ? span(e.startAt - now) : ''), active:'Exam running · ' + (e ? span(e.endAt - now) : '') + ' left', running:'Exam open: go to the exam page'}[phase];
+  const e = v.exam;
+  const phase = !e ? 'none' : v.inTest ? 'active' : 'ready';
+  $('status').textContent = {none:'No exam set up', active:'Test in progress', ready:'No test question on screen'}[phase];
   $('status').className = 'status ' + phase;
-  $('detail').textContent = e && phase !== 'ended' ? e.title : phase === 'ended' ? 'AI restrictions are lifted.' : '';
-  if (phase === 'scheduled') $('detail').textContent += '. Chatbots open when the exam starts.';
-  if (v.joined && (phase === 'scheduled' || phase === 'active' || phase === 'running')) $('detail').textContent += v.screen === 'unlocked' ? ' Your examiner has unlocked your screen.'
-    : v.screen === 'locked' ? ' Your examiner has locked your screen. Wait until it is unlocked.'
-    : ' After you press Start on the test, Chrome stays on it in full screen until the exam ends. Attempts to leave are reported to your examiner.';
-  if (v.error) $('detail').textContent = 'Cannot reach the exam server. ' + (phase === 'active' ? 'The limits stay in force.' : 'Check your connection.');
-  if (v.signedOut && !v.joined) $('detail').textContent = 'You were signed out. Join again, or ask your examiner.';
-  $('join').hidden = v.joined;
-  $('usage').hidden = !(e && v.joined && phase !== 'ended');
+  $('detail').textContent = !e ? 'Your examiner has not saved the exam setup yet.'
+    : !v.joined ? (v.inTest ? 'AI tools stay blocked until you sign in.' : 'Register or sign in before your test.')
+    : v.screen === 'unlocked' && v.inTest ? 'Your examiner has unlocked your screen.'
+    : v.screen === 'locked' && v.inTest ? 'Your examiner has locked your screen. Wait until it is unlocked.'
+    : v.inTest ? 'Chrome stays on this test in full screen until you submit it. Attempts to leave are reported to your examiner.'
+    : 'Chatbots open inside a test. When a test question appears on your exam website, Chrome stays on it in full screen until you submit. Attempts to leave are reported to your examiner.';
+  if (v.error) $('detail').textContent = 'Cannot reach the exam server. ' + (v.inTest ? 'The limits stay in force.' : 'Check your connection.');
+  $('domainHint').textContent = e ? `Use your college email address (${(e.collegeDomains || []).map(d => '@' + d).join(' or ')}). No email is sent.` : '';
+  if (v.signedOut && !v.joined) {
+    $('detail').textContent = 'You were signed out. ' + (v.inTest ? 'AI tools stay blocked until you sign in.' : 'Sign in again, or ask your examiner.');
+    if (!seenSignOut) form = 'signin';
+  }
+  seenSignOut = v.signedOut && !v.joined;
+  const board = welcome && !v.joined;
+  $('welcome').hidden = !board;
+  if (v.server) $('asExaminer').href = v.server.replace(/\/*$/, '/');
+  $('register').hidden = v.joined || board || form !== 'register';
+  $('signin').hidden = v.joined || board || form !== 'signin';
+  $('insecure').hidden = v.joined || board || !v.insecure;
+  // Signing out is for between tests. The server refuses it otherwise.
+  $('signOut').hidden = !v.joined || v.inTest;
+  $('usage').hidden = !(e && v.joined && v.inTest);
   if (!$('usage').hidden) {
     const l = e.limits, s = v.examState, wait = Math.ceil((s.lastSentAt + l.cooldownSeconds * 1000 - Date.now()) / 1000);
     $('prompts').textContent = Math.max(0, l.maxPrompts - s.used);
     $('chars').textContent = Math.max(0, l.totalChars - s.charsUsed);
     $('rules').textContent = (s.lastSentAt && wait > 0 ? `Next prompt in ${wait} s. ` : '') + `Each prompt: up to ${l.maxChars} characters, ${Math.min(l.maxPaste, l.maxChars)} of them pasted. No file uploads.`;
   }
-  $('bots').hidden = !(e && v.joined && phase === 'active');
+  $('bots').hidden = !(e && v.joined && v.inTest && v.active);
   const key = e ? e.bots.join() : '';
   if ($('bots').hidden || key !== botKey) { if (chatting) showChat(''); $('chatFrames').replaceChildren(); }
-  $('botHint').textContent = inDrawer ? 'Opens here in the panel. Sign in to your chatbot in Chrome before the exam: signing in does not work inside the panel.' : 'Open your chatbots from the panel on the exam page.';
+  $('botHint').textContent = inDrawer ? 'Opens here in the panel. Sign in to your chatbot in Chrome before the test: signing in does not work inside the panel.' : 'Open your chatbots from the panel on the test page.';
   $('botList').hidden = !inDrawer;
   if (key !== botKey) {
     botKey = key;
@@ -69,15 +85,32 @@ function render(v) {
       return button;
     }));
   }
-  $('who').textContent = v.joined && v.student ? `Joined as ${v.student.name} (${v.student.studentId})` : '';
+  $('who').textContent = v.joined && v.student ? `Signed in as ${v.student.name} (${v.student.studentId})` : '';
 }
 async function refresh() {
   try { const r = await chrome.runtime.sendMessage({type:'panel-state'}); if (r.ok) render(r); else $('message').textContent = r.error; }
   catch { /* the service worker is restarting */ }
 }
-$('join').addEventListener('submit', async e => {
-  e.preventDefault(); $('joinBtn').disabled = true;
-  const r = await chrome.runtime.sendMessage({type:'join', name:$('name').value, studentId:$('studentId').value, joinCode:$('joinCode').value});
-  $('joinBtn').disabled = false; $('message').textContent = r.ok ? '' : r.error; refresh();
+// The message goes to the background script, which talks to the server. The password is not stored.
+async function account(button, message, done) {
+  $(button).disabled = true;
+  const r = await chrome.runtime.sendMessage(message).catch(() => null);
+  $(button).disabled = false;
+  if (r?.ok) { $('message').textContent = ''; done(); } else $('message').textContent = r?.error || STALE;
+  refresh();
+}
+function show(next) { form = next; welcome = false; $('message').textContent = ''; refresh(); }
+$('asStudent').onclick = () => show('register');
+$('toSignIn').onclick = () => show('signin');
+$('toRegister').onclick = () => show('register');
+$('register').addEventListener('submit', e => {
+  e.preventDefault();
+  account('registerBtn', {type:'register', name:$('name').value, college:$('college').value, email:$('email').value, studentId:$('studentId').value,
+    password:$('password').value, consent:$('consent').checked, joinCode:$('joinCode').value}, () => $('register').reset());
 });
+$('signin').addEventListener('submit', e => {
+  e.preventDefault();
+  account('loginBtn', {type:'login', email:$('loginEmail').value, password:$('loginPassword').value}, () => $('signin').reset());
+});
+$('signOut').onclick = () => account('signOut', {type:'logout'}, () => { form = 'signin'; welcome = false; });
 refresh(); setInterval(refresh, 1000);

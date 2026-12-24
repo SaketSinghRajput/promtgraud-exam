@@ -100,14 +100,20 @@
   }
   function stop(e) { e.preventDefault();e.stopImmediatePropagation(); }
   const examMode = () => settings.mode==='exam';
-  // The examiner's own pages are never gated, so typing and pasting answers there costs nothing.
-  const off = () => !settings.enabled || G.matchesExamUrl(location.href,settings.examUrls) || inExamFrame();
-  // Editors embedded in the exam page (often from another host) belong to the exam too, unless they are an AI site.
-  function inExamFrame() {
+  // The exam website is never gated, so typing and pasting answers there costs nothing.
+  const onPlatform = host => G.matchesDomain(host,settings.platforms||[]);
+  // A frame knows only the top page's site, not its address.
+  function topHost() {
     const top = location.ancestorOrigins?.[location.ancestorOrigins.length-1];
+    if (!top) return location.hostname;
+    try { return new URL(top).hostname; } catch { return ''; }
+  }
+  const off = () => !settings.enabled || onPlatform(location.hostname) || inExamFrame();
+  // Editors embedded in the test page (often from another host) belong to the test too, unless they are an AI site.
+  function inExamFrame() {
     // Anything inside a panel chatbot belongs to the chatbot, never to the exam.
-    if (!top || isListed() || [...location.ancestorOrigins].includes(chrome.runtime.getURL('').slice(0,-1))) return false;
-    try { const host = new URL(top).hostname.replace(/\.+$/,''); return (settings.examUrls||[]).some(u=>u.split('/')[0]===host); } catch { return false; }
+    if (!location.ancestorOrigins?.length || isListed() || inPanel()) return false;
+    return onPlatform(topHost());
   }
   // Only the character count leaves this function; the text is never stored or sent.
   const lengthOf = el => String(el.value ?? el.innerText ?? el.textContent ?? '').replace(/\n{2,}/g,'\n').trim().length;
@@ -251,11 +257,17 @@
   }
   /* A chatbot the examiner did not allow is covered and takes no input. Network rules alone miss pages already
      open, framed, or served from the site's own cache. */
+  const pageHost = () => {
+    if (location.hostname) return location.hostname;
+    try { return new URL(location.ancestorOrigins[0]).hostname; } catch { return ''; }
+  };
+  const inPanel = () => [...(location.ancestorOrigins||[])].includes(chrome.runtime.getURL('').slice(0,-1));
+  // With an exam platform set, an allowed chatbot is for the panel: not for its own tab, also after Unlock.
+  const outsidePanel = host => settings.platforms?.length > 0 && !onPlatform(host) && G.matchesDomain(host, settings.allowedDomains || []) && !inPanel();
   function barred() {
     if (!settings.enabled || !examMode()) return false;
-    let host = location.hostname;
-    if (!host) { try { host = new URL(location.ancestorOrigins[0]).hostname; } catch {} }
-    return G.notAllowed(host, settings);
+    const host = pageHost();
+    return G.notAllowed(host, settings) || outsidePanel(host);
   }
   let cover=null, covering=null;
   function enforceBarred() {
@@ -264,7 +276,7 @@
     if (!document.documentElement || cover?.isConnected) return;
     document.activeElement?.blur?.();
     cover=document.createElement('promptguard-cover');
-    cover.textContent='PromptGuard: this AI chatbot is not allowed in this exam.';
+    cover.textContent=outsidePanel(pageHost()) ? 'PromptGuard: during a test, use this chatbot in the panel on the test page.' : 'PromptGuard: this AI chatbot is not allowed in this exam.';
     cover.style.cssText='all:initial;position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:#10251e;color:#fff;font:600 16px system-ui,sans-serif;text-align:center;';
     document.documentElement.append(cover);
   }
@@ -273,15 +285,9 @@
   // An AI frame that was open before the exam has no file-picker guard yet.
   function askForGuard() { if (examMode() && settings.enabled && isListed()) chrome.runtime.sendMessage({type:'guard'}).catch(()=>{}); }
   /* The examiner pressed Lock: the exam page and the AI panel are covered and take no input until Unlock. */
-  let frozenUntil=0, shield=null, shielding=null;
+  let screenLocked=false, shield=null, shielding=null;
   const inert=new Set();
-  function frozen() {
-    if (Date.now()>=frozenUntil) return false;
-    let host=location.hostname;
-    const top=location.ancestorOrigins?.[location.ancestorOrigins.length-1];
-    if (top) { try { host=new URL(top).hostname; } catch {} }
-    return (settings.examUrls||[]).some(u=>u.split('/')[0]===host.replace(/\.+$/,''));
-  }
+  const frozen = () => screenLocked && onPlatform(topHost());
   function enforceFrozen() {
     if (!frozen()) {
       shield?.remove(); shield=null; clearInterval(shielding); shielding=null;
@@ -312,31 +318,113 @@
   // The open drawer takes its own column so it never sits on top of an answer box or the Submit button.
   function makeRoom(open) {
     const style=document.documentElement?.style; if (!style) return;
+    const room = open && window.innerWidth>=900 ? panelWidth()+34 : 0, changed = room!==roomFor;
+    if (changed) { restoreFixed(); roomFor=room; }
     if (open && window.innerWidth>=900) { margin ??= style.getPropertyValue('margin-right'); style.setProperty('margin-right',(panelWidth()+34)+'px','important'); }
     else if (margin!==null) { style.setProperty('margin-right',margin); margin=null; }
+    if (changed) fitFixed();
   }
+  /* The page margin does not move what the platform pins to the window, such as a bar with Next and
+     Submit, so anything fixed that reaches under the panel is narrowed or pushed out from under it. */
+  let roomFor=0;
+  const nudged=new Map();
+  const NUDGE=['box-sizing','min-width','max-width','transition','translate'];
+  function restoreFixed() {
+    nudged.forEach((saved,el)=>saved.forEach(([name,value,priority])=>el.style.setProperty(name,value,priority)));
+    nudged.clear();
+  }
+  function fitFixed() {
+    if (!roomFor || !document.elementsFromPoint) return;
+    const width=document.documentElement.clientWidth, free=width-roomFor, found=new Set();
+    for (const x of [width-2, free+roomFor/2, free+2]) for (let y=2;;y+=24) {
+      const at=Math.min(y,window.innerHeight-2);
+      for (let el of document.elementsFromPoint(x,at)) for (;el && el!==document.body && el!==document.documentElement;el=el.parentElement)
+        if (!el.tagName.startsWith('PROMPTGUARD-') && getComputedStyle(el).position==='fixed') found.add(el);
+      if (at>=window.innerHeight-2) break;
+    }
+    for (const el of found) {
+      if (el.getBoundingClientRect().right<=free+1) continue;
+      if (!nudged.has(el)) nudged.set(el,NUDGE.map(name=>[name,el.style.getPropertyValue(name),el.style.getPropertyPriority(name)]));
+      const set=(name,value)=>el.style.setProperty(name,value,'important');
+      set('transition','none'); set('box-sizing','border-box'); set('min-width','0'); set('max-width',free+'px'); set('translate','none');
+      const over=el.getBoundingClientRect().right-free;
+      if (over>0) set('translate',`${-over}px`);
+    }
+  }
+  window.addEventListener('resize',()=>{ if (roomFor) { restoreFixed(); fitFixed(); } });
+
   const tick = () => chrome.runtime.sendMessage({type:'tick'}).catch(()=>{});
-  // Pressing Start on the exam page locks the browser to it. Only a real press counts, not one made by a script.
-  const STARTS = /^\s*(?:start|begin|resume)\b/i;
-  function startPressed(e) {
-    if (!e.isTrusted) return;
-    // An exam website can mark its page with a tag instead of being listed by address.
-    const token=window===window.top && document.querySelector('meta[name="ai-exam" i]')?.getAttribute('content');
-    if (!token && !G.matchesExamUrl(location.href,settings.examUrls)) return;
+  /* On the exam website, pressing Start begins a test and pressing Submit says it is over. Only a real
+     press counts, not one made by a script. The background decides whether this page can do either. */
+  const ENDS = /^\s*(?:submit|finish|end)\b(?!\s*(?:code|answer|solution|query|response|feedback|doubt|question|section|module))/i;
+  // Ends the whole test, unlike a "Submit" that may belong to one question.
+  const ENDS_ALL = /^\s*(?:(?:submit|finish|end)\s+(?:(?:the|my|your|this)\s+)?(?:test|exam|assessment|quiz|attempt|contest|all)\b|(?:finish|end)\s*$)/i;
+  const onExamWebsite = () => window===window.top && onPlatform(location.hostname);
+  const tell = message => chrome.runtime.sendMessage(message).catch(()=>{});
+  function endPressed(e) {
+    if (!e.isTrusted || !examMode() || !onPlatform(location.hostname)) return;
     const control=firstMatch(e,'button,a,[role="button"],input[type="submit" i],input[type="button" i]');
-    const label=control && [control.textContent,control.value,control.getAttribute('aria-label')].some(t=>STARTS.test(String(t||'').slice(0,60)));
-    if (label || path(e).some(el=>el.matches('[data-exam-start]'))) chrome.runtime.sendMessage({type:'lock',...(token?{token}:{})}).catch(()=>{});
+    const labels = control ? [control.textContent,control.value,control.getAttribute('aria-label')].map(t=>String(t||'').slice(0,60)) : [];
+    const marked = path(e).some(el=>el.matches('[data-exam-end]'));
+    if (marked || labels.some(t=>ENDS.test(t))) tell({type:'submitted', whole:marked || labels.some(t=>ENDS_ALL.test(t)), shown:G.isQuestion(pageSignals())});
   }
-  window.addEventListener('click',startPressed,true);
+  window.addEventListener('click',endPressed,true);
+  /* Is a test question on screen? The page is read here and only the answer, yes or no, leaves it. */
+  function pageSignals() {
+    const all = selector => [...document.querySelectorAll(selector)].filter(el => !el.disabled && el.getAttribute('aria-disabled')!=='true'
+      // Styled radio buttons hide the input itself, so its label is what counts.
+      && (/^(radio|checkbox)$/.test(el.type) ? el.labels?.[0] || el.parentElement || el : el).checkVisibility({visibilityProperty:true}));
+    const radios = all('input[type="radio" i],[role="radio"]').length >= 2;
+    // What the student types must not read as the platform speaking.
+    let text = document.body.innerText||'';
+    for (const box of document.querySelectorAll('[contenteditable]:not([contenteditable="false"]),.monaco-editor,.CodeMirror,.cm-editor,.ace_editor')) {
+      const typed = (box.innerText||'').trim();
+      if (typed.length > 3) text = text.split(typed).join(' ');
+    }
+    return {text:text.slice(0,100000),
+      radios, choices:radios || all('input[type="checkbox" i],[role="checkbox"]').length >= 2,
+      field:all('textarea,input[type="text" i],input[type="number" i]').some(el=>!el.readOnly),
+      essay:all('textarea').some(el=>!el.readOnly),
+      editor:all('.monaco-editor,.CodeMirror,.cm-editor,.ace_editor').length > 0,
+      buttons:all('button,[role="button"],a,input[type="submit" i],input[type="button" i]').slice(0,500).map(el=>String(el.innerText||el.value||el.getAttribute('aria-label')||'').slice(0,60))};
+  }
+  // A question has to be missing this long before it counts as gone, so loading the next one does not.
+  const GONE_MS = 8000;
+  let questionAt = Date.now(), goneTold = false, toldAt = 0, lookedInExam = false, looking = null, watcher = null;
+  function look() {
+    clearTimeout(looking); looking = null;
+    // Frames of the platform are read too, so wrapping the test in another page does not hide it.
+    if (!onPlatform(location.hostname) || !document.body) return;
+    const now = Date.now(), signals = pageSignals(), shown = G.isQuestion({...signals, listed:G.listPage(location.href,settings.platforms)});
+    // Said again when a test ends or begins: the background has to hear it from this tab afterwards.
+    if (lookedInExam !== examMode()) { lookedInExam = examMode(); goneTold = false; }
+    const done = !shown && G.finishedText(signals.text);
+    if (shown) { questionAt = now; goneTold = false; }
+    else if ((goneTold && !examMode()) || !(done || now - questionAt >= GONE_MS)) return;
+    // Repeated now and then, in case the background could not act the first time.
+    if (now - toldAt < (shown && examMode() ? 10000 : 3000)) return;
+    toldAt = now; goneTold = !shown;
+    if (!shown && window!==window.top) return; // only the page itself can say there is no question
+    tell(shown ? {type:'question'} : {type:'noquestion',done});
+  }
+  // Questions often arrive after the page, and change without a new one.
+  const lookSoon = () => { looking ??= setTimeout(look,400); };
+  function watchQuestions() {
+    if (!onPlatform(location.hostname)) return;
+    if (!watcher && typeof MutationObserver==='function' && document.documentElement) {
+      watcher = new MutationObserver(lookSoon);
+      watcher.observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});
+    }
+    lookSoon();
+  }
   chrome.runtime.onMessage?.addListener(message=>{
-    if (message?.type==='left-exam' && window===window.top) showNotice('Stay on the exam','Leaving this tab is not allowed. It has been reported to your examiner.',false);
+    if (message?.type==='left-exam' && window===window.top) showNotice('Stay on the test','Leaving this tab is not allowed. It has been reported to your examiner.',false);
   });
+  // The drawer is there only while a test is running (it begins when a question appears), and only on the exam website.
   function panel() {
-    // An exam page inside a frame starts the limits too; only the top page gets the drawer.
-    const wanted = G.matchesExamUrl(location.href,settings.examUrls);
-    if (!wanted) { if (pinging) { drawer?.remove(); drawer=null; makeRoom(false); clearInterval(pinging); pinging=null; } return; }
+    if (!(examMode() && settings.enabled && onExamWebsite())) { if (pinging) { drawer?.remove(); drawer=null; makeRoom(false); clearInterval(pinging); pinging=null; } return; }
     if (!pinging) { pinging=setInterval(()=>{ tick(); panel(); },5000); tick(); }
-    if (window!==window.top || !document.documentElement) return;
+    if (!document.documentElement) return;
     if (drawer?.isConnected) return;
     drawer=document.createElement('promptguard-panel');
     drawer.style.cssText='all:initial;position:fixed;z-index:2147483646;top:0;right:0;height:100%;display:flex;pointer-events:none;';
@@ -368,15 +456,19 @@
   ['input','change'].forEach(t=>window.addEventListener(t,fileChosen,true));
   window.addEventListener('beforeinput',beforeInput,true);
   window.addEventListener('input',typed,true);
-  chrome.storage.local.get(['settings','examState','frozenUntil']).then(({settings:s,examState,frozenUntil:f})=>{frozenUntil=Number(f)||0;settings=G.normalizeSettings(s);exam=G.normalizeExamState(examState);ready();askForGuard();}).catch(()=>{});
-  function ready() { const run=()=>{panel();enforceBarred();enforceFrozen();}; if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',run,{once:true}); else run(); }
+  /* Tells the background which exam website page is showing. "from" is the page the website itself moved
+     away from; it is empty for an address the student typed or a step back. */
+  const moved = from => { if (onExamWebsite()) tell({type:'page',from}); };
+  chrome.storage.local.get(['settings','examState','screenLocked']).then(({settings:s,examState,screenLocked:l})=>{screenLocked=!!l;settings=G.normalizeSettings(s);exam=G.normalizeExamState(examState);moved(document.referrer||'');ready();askForGuard();}).catch(()=>{});
+  function ready() { const run=()=>{panel();enforceBarred();enforceFrozen();watchQuestions();}; if (document.readyState==='loading') document.addEventListener('DOMContentLoaded',run,{once:true}); else run(); }
   // Single-page exam sites change address without loading a new document.
   let lastHref=location.href;
-  setInterval(()=>{ if(location.href!==lastHref){lastHref=location.href;panel();} },1000);
+  window.addEventListener('popstate',()=>{ if(location.href!==lastHref){lastHref=location.href;moved('');panel();} });
+  setInterval(()=>{ if(location.href!==lastHref){const from=lastHref;lastHref=location.href;moved(from);panel();} look(); fitFixed(); },1000);
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area!=='local')return;
     if(changes.settings){settings=G.normalizeSettings(changes.settings.newValue);verdict=null;ready();askForGuard();}
-    if(changes.frozenUntil){frozenUntil=Number(changes.frozenUntil.newValue)||0;ready();}
+    if(changes.screenLocked){screenLocked=!!changes.screenLocked.newValue;ready();}
     if(changes.examState)exam=G.normalizeExamState(changes.examState.newValue);
   });
 })();

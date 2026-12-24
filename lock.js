@@ -1,5 +1,5 @@
-/* After a student presses Start on the exam page, or the examiner presses Lock, their browser is held on
-   that tab until the exam ends or the examiner unlocks them.
+/* While a student is inside a test, their browser is held on that tab until the test ends or the
+   examiner unlocks them.
    Loaded by background.js. An extension cannot block Alt+Tab or the Windows key, so leaving Chrome is
    pulled back where Windows permits it, and reported to the examiner in every case. */
 'use strict';
@@ -7,16 +7,14 @@ let lockQueue = Promise.resolve();
 const lockJob = job => (lockQueue = lockQueue.then(job).catch(console.error));
 const getLock = async () => (await chrome.storage.local.get('lock')).lock || null;
 const saveLock = lock => chrome.storage.local.set({lock});
-const hostOf = url => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname : ''; } catch { return ''; } };
-const onExamSite = (url, exam) => !!hostOf(url) && exam.examUrls.some(e => e.split('/')[0] === hostOf(url));
 
-/* The lock and exam, if the lock applies right now. */
+/* The lock and test, if the lock applies right now. */
 async function held() {
   const lock = await getLock();
   if (!lock) return null;
-  const {exam, offset, screen} = await getRemote();
-  if (screen === 'unlocked' || exam?.id !== lock.examId || Date.now() + offset >= exam.endAt || (await getSettings()).mode !== 'exam') return null;
-  return {lock, exam};
+  const remote = await getRemote();
+  if (remote.screen === 'unlocked' || remote.test?.id !== lock.testId || (await getSettings()).mode !== 'exam') return null;
+  return {lock, remote};
 }
 // Chrome refuses tab changes while a tab is being dragged, so try again shortly.
 async function retry(action) {
@@ -46,47 +44,49 @@ async function reopen(lock, windowGone) {
   await bringBack(lock);
 }
 
-/* The student pressed Start. Before the exam time the lock waits, and engages when the exam begins. */
+/* A question is on screen in this tab: it is the one to hold. */
 function armLock(tab) {
   return lockJob(async () => {
-    const {exam, offset} = await getRemote();
-    if (!exam || Date.now() + offset >= exam.endAt || !onExamSite(tab.url, exam)) return;
+    const remote = await getRemote(), {test} = remote;
+    if (!onTestSite(tab.url, remote)) return;
     const old = await getLock();
-    await saveLock({examId:exam.id, tabId:tab.id, windowId:tab.windowId, url:tab.url,
-      exits:old?.examId === exam.id ? old.exits : 0, engaged:false});
+    if (old?.testId === test.id && old.tabId === tab.id) return updateLock();
+    await saveLock({testId:test.id, tabId:tab.id, windowId:tab.windowId, url:tab.url, exits:old?.testId === test.id ? old.exits : 0, engaged:false});
     await updateLock();
   });
 }
-/* The examiner pressed Lock for a student who has not pressed Start: take the open exam tab. */
-async function examinerLock() {
-  const {exam, offset, screen} = await getRemote();
-  if (screen !== 'locked' || !exam || Date.now() + offset >= exam.endAt || (await getSettings()).mode !== 'exam') return null;
-  const tabs = (await chrome.tabs.query({url:['http://*/*','https://*/*']})).filter(t => G.matchesExamUrl(t.url, exam.examUrls));
-  const tab = tabs.find(t => t.active) || tabs[0];
+/* A test with no tab to hold (begun by its address, taken over from another device, or the browser
+   was restarted): take the tab showing it, or open it again. */
+async function takeTab(remote, exits) {
+  const {test, screen} = remote, address = t => t.pendingUrl || t.url;
+  const tabs = (await chrome.tabs.query({url:['http://*/*','https://*/*']})).filter(t => hostOf(address(t)) === test.host);
+  let tab = tabs.find(t => address(t) === test.url) || tabs.find(t => t.active) || tabs[0];
+  if (!tab && screen !== 'unlocked') tab = await retry(() => chrome.tabs.create({url:test.url, active:true}));
   if (!tab) return null;
-  const lock = {examId:exam.id, tabId:tab.id, windowId:tab.windowId, url:tab.url, exits:0, engaged:false};
+  const lock = {testId:test.id, tabId:tab.id, windowId:tab.windowId, url:address(tab) || test.url, exits, engaged:false};
   await saveLock(lock);
   return lock;
 }
-/* Engages or releases the lock to match the exam. Runs inside lockJob(). */
+/* Engages or releases the lock to match the test. Runs inside lockJob(). */
 async function updateLock() {
-  const lock = await getLock() || await examinerLock();
-  if (!lock) return;
-  const now = await held();
-  if (now) {
-    if (!await chrome.tabs.get(lock.tabId).catch(() => null)) return reopen(now.lock, true); // browser was restarted
-    if (lock.engaged) return;
-    await saveLock({...lock, engaged:true});
-    return bringBack(lock);
+  let lock = await getLock();
+  const remote = await getRemote(), {test, screen} = remote;
+  const release = async () => { if (lock?.engaged) await retry(() => chrome.windows.update(lock.windowId, {state:'maximized'})); };
+  if (!test || (await getSettings()).mode !== 'exam') {
+    await chrome.storage.local.remove('lock');
+    return release();
   }
-  const {exam, offset, screen} = await getRemote();
-  const sitting = exam?.id === lock.examId && Date.now() + offset < exam.endAt;
-  // Not started yet, or unlocked by the examiner: keep the record so the lock can engage later.
-  if (sitting && (!lock.engaged || screen === 'unlocked')) {
+  if (lock?.testId !== test.id || !await chrome.tabs.get(lock.tabId).catch(() => null)) lock = await takeTab(remote, lock?.testId === test.id ? lock.exits : 0);
+  if (!lock) return;
+  // Unlocked by the examiner: keep the record so the lock can engage again.
+  if (screen === 'unlocked') {
     if (!lock.engaged) return;
     await saveLock({...lock, engaged:false});
-  } else await chrome.storage.local.remove('lock');
-  if (lock.engaged) await retry(() => chrome.windows.update(lock.windowId, {state:'maximized'}));
+    return release();
+  }
+  if (lock.engaged) return;
+  await saveLock({...lock, engaged:true});
+  return bringBack(lock);
 }
 const refreshLock = () => lockJob(updateLock);
 
@@ -99,15 +99,15 @@ chrome.tabs.onActivated.addListener(({tabId}) => lockJob(async () => {
 chrome.tabs.onCreated.addListener(created => lockJob(async () => {
   const now = await held();
   if (!now || created.id === now.lock.tabId) return;
-  const {lock, exam} = now;
+  const {lock, remote} = now;
   let tab = created;
   // A test that opens in its own tab or window starts out blank; give it a moment to show its address.
-  if (tab.openerTabId === lock.tabId && !onExamSite(tab.pendingUrl || tab.url, exam)) {
+  if (tab.openerTabId === lock.tabId && !onTestSite(tab.pendingUrl || tab.url, remote)) {
     await new Promise(r => setTimeout(r, 1000));
     tab = await chrome.tabs.get(created.id).catch(() => null);
     if (!tab) return;
   }
-  if (tab.openerTabId === lock.tabId && onExamSite(tab.pendingUrl || tab.url, exam)) {
+  if (tab.openerTabId === lock.tabId && onTestSite(tab.pendingUrl || tab.url, remote)) {
     Object.assign(lock, {tabId:tab.id, windowId:tab.windowId, url:tab.pendingUrl || tab.url});
     await saveLock(lock);
     return bringBack(lock);
@@ -123,8 +123,10 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (!now || tabId !== now.lock.tabId) return;
     // Chrome hides the address of its own pages and local files from extensions, so no address means "elsewhere".
     const url = tab.pendingUrl || tab.url;
-    if (onExamSite(url, now.exam)) {
-      if (url !== now.lock.url) await saveLock({...now.lock, url});
+    if (onTestSite(url, now.remote)) {
+      // Closing the tab reopens the last test page, not whatever else the website showed since.
+      const {key} = now.remote.test, {platforms} = now.remote.exam;
+      if (url !== now.lock.url && (key ? G.attemptKey(url, platforms) === key : !G.listPage(url, platforms) && !G.resultPage(url, platforms))) await saveLock({...now.lock, url});
       return;
     }
     await retry(() => chrome.tabs.update(tabId, {url:now.lock.url}));

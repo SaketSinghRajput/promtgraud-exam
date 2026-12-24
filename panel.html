@@ -1,8 +1,24 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PromptGuard exam</title><link rel="stylesheet" href="panel.css"></head>
 <body><h1>PromptGuard exam</h1><div id="status" class="status">Connecting…</div><p id="detail"></p>
-<form id="join" hidden><label>Your name<input id="name" maxlength="60" autocomplete="off" required></label><label>Roll number<input id="studentId" maxlength="40" autocomplete="off" required></label><label>Join code from your examiner<input id="joinCode" maxlength="20" autocomplete="off" required></label><button type="submit" id="joinBtn">Join</button></form>
+<div id="welcome" hidden><h2>Welcome. Who are you?</h2><button type="button" id="asStudent">Student</button><a class="button" id="asExaminer" target="_blank" rel="noopener">Examiner</a></div>
+<p id="insecure" class="warning" hidden>This exam server does not use HTTPS, so others on your network could read your password. Tell your examiner.</p>
+<form id="register" hidden><h2>Register</h2>
+<label>Your name<input id="name" maxlength="60" autocomplete="name" required></label>
+<label>College name<input id="college" maxlength="100" autocomplete="organization" required></label>
+<label>College email<input id="email" type="email" maxlength="254" autocomplete="username" required></label>
+<p class="hint" id="domainHint"></p>
+<label>Registration / roll number<input id="studentId" maxlength="40" autocomplete="off" required></label>
+<label>Class join code<input id="joinCode" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+<label>Password (at least 8 characters, one you do not use anywhere else)<input id="password" type="password" minlength="8" autocomplete="new-password" required></label>
+<p class="hint">Stored on your examiner’s exam server: your name, college, email, registration/roll number, a scrambled (hashed) copy of your password, your prompt counts, warnings and the addresses of the tests you take. It is used only to run your exams and is kept until your examiner removes all students (resetting your login erases your email, college and password). To see, correct or erase it, ask your examiner. You may complain to the Data Protection Board of India. Under 18? Register only if your college holds your parent’s consent.</p>
+<label class="check"><input id="consent" type="checkbox" required> I agree</label>
+<button type="submit" id="registerBtn">Register</button><button type="button" class="link" id="toSignIn">Already registered? Sign in</button></form>
+<form id="signin" hidden><h2>Sign in</h2>
+<label>Email<input id="loginEmail" type="email" maxlength="254" autocomplete="username" required></label>
+<label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+<button type="submit" id="loginBtn">Sign in</button><button type="button" class="link" id="toRegister">New here? Register</button></form>
 <section id="usage" hidden><div class="stats"><div><b id="prompts">0</b><span>prompts left</span></div><div><b id="chars">0</b><span>characters left</span></div></div><p id="rules"></p></section>
 <section id="bots" hidden><h2>Your AI chatbots</h2><p class="hint" id="botHint">Opens here in the panel. Sign in with your own account.</p><div id="botList"></div></section>
 <section id="chat" hidden><div class="bar"><button type="button" id="back">‹ Back</button><button type="button" id="reload">Reload</button></div><div id="chatFrames"></div></section>
-<p id="message" role="status" aria-live="polite"></p><p id="who" class="hint"></p>
+<p id="message" role="status" aria-live="polite"></p><p id="who" class="hint"></p><button type="button" class="link" id="signOut" hidden>Sign out</button>
 <script src="panel.js"></script></body></html>

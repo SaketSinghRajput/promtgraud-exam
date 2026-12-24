@@ -1,4 +1,5 @@
-/* End to end: an exam website found by its tag, with no exam link in the admin panel. node tests/tag.cjs */
+/* End to end: the exam tag, Start buttons and test-like addresses of earlier versions no longer begin
+   anything. Only a test question on a listed platform website does. node tests/tag.cjs */
 const launch=require('./browser.cjs'), createServer=require('../server/server.js');
 const assert=require('node:assert/strict'), fs=require('node:fs'), os=require('node:os'), path=require('node:path'), {execFileSync}=require('node:child_process');
 (async()=>{
@@ -13,43 +14,41 @@ const assert=require('node:assert/strict'), fs=require('node:fs'), os=require('n
     const panelOf=page=>page.frames().find(f=>f.url().startsWith(`chrome-extension://${id}/panel.html`));
     const send=m=>popup.evaluate(x=>chrome.runtime.sendMessage(x),m);
     const locked=()=>popup.evaluate(async()=>(await chrome.storage.local.get('lock')).lock);
-    const teacher=await context.browser().newContext();const desk=await teacher.newPage();desk.on('dialog',d=>d.accept());
-    let code,tagged;
-    await check('examiner saves an exam without a link and copies the tag',async()=>{
+    const teacher=await context.browser().newContext();const desk=await teacher.newPage();
+    const question='<h2>Question 1 of 2</h2><p>Which is a prime number?</p><label><input type="radio" name="a">4</label><label><input type="radio" name="a">7</label><button type="button">Next</button>';
+    const tagged=`<meta name="ai-exam" content="MTI3LjAuMC4x.forged"><h1>Unit test</h1><button type="button" data-exam-start>Start Test</button>`;
+    const page=body=>r=>r.fulfill({contentType:'text/html',body:`<!doctype html><meta charset=utf-8><title>Portal</title>${body}`});
+    await context.route(admin+'/old/tagged',page(tagged));
+    await context.route(admin+'/exam/attempt/1',page('<h1>Instructions</h1><p>This test has 20 questions.</p><button type="button">Start Test</button>'));
+    await context.route('https://quiz.example.test/**',page(question));
+    await context.route(admin+'/course/test',page(`<button type="button" id="go">Start Test</button><div id="body"></div><script>go.onclick=()=>{body.innerHTML='${question}';go.remove()}</script>`));
+    await check('the examiner saves the platform and the student registers',async()=>{
       await desk.goto(admin);await desk.fill('#password','correct-horse-1');await desk.click('#login button');await desk.waitForSelector('#app:not([hidden])');
-      await desk.fill('#title','Tagged test');await desk.fill('#maxPrompts','3');await desk.fill('#maxChars','100');
-      const local=new Date(Date.now()+3600000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);await desk.fill('#startAt',local);
-      await desk.click('#saveExam');await desk.waitForFunction(()=>document.querySelector('#message').textContent==='Exam saved.');
-      code=await desk.textContent('#joinCode');
-      await desk.fill('#tagSite','127.0.0.1');await desk.click('#tagForm button');await desk.waitForSelector('#tagBox:not([hidden])');
-      const token=(await desk.inputValue('#tagText')).match(/^<meta name="ai-exam" content="([\w.-]+)">$/)[1];
-      tagged=`${admin}/demo-tag?token=${token}`;
-      assert.equal(await desk.locator('#tagDemo a').getAttribute('href'),'/demo-tag?token='+token);
+      await desk.fill('#platforms','127.0.0.1');await desk.fill('#collegeDomains','college.edu');await desk.click('#saveExam');
+      await desk.waitForFunction(()=>document.querySelector('#status').textContent==='Setup saved');
+      await popup.goto(`chrome-extension://${id}/popup.html`);await popup.waitForURL(/panel\.html/);await until(async()=>popup.locator('#register').isVisible(),'register form');
+      await popup.fill('#name','Asha Rao');await popup.fill('#college','City College');await popup.fill('#email','asha@college.edu');await popup.fill('#studentId','S-101');
+      await popup.fill('#password','battery staple 101');await popup.fill('#joinCode',(await desk.textContent('#joinCode')).trim());await popup.check('#consent');await popup.click('#registerBtn');
+      await popup.waitForFunction(()=>document.querySelector('#who').textContent.includes('Asha'));
     });
     const exam=await context.newPage();
-    const nothing=async()=>{await exam.waitForTimeout(2500);assert.equal(await exam.locator('promptguard-panel').count(),0,'panel showing');};
-    await check('a forged tag shows nothing, even after Start',async()=>{
-      await exam.goto(admin+'/demo-tag?token=MTI3LjAuMC4x.forged');assert.equal(await exam.locator('meta[name="ai-exam"]').count(),1);
-      await exam.click('[data-exam-start]');await nothing();assert.equal(await locked(),undefined);
+    const nothing=async()=>{
+      await exam.waitForTimeout(2500);assert.equal(await exam.locator('promptguard-panel').count(),0,'panel showing');
+      assert.equal(await locked(),undefined,'locked');assert.notEqual((await send({type:'get-policy'})).settings.mode,'exam');
+    };
+    await check('an exam tag and its Start button do nothing',async()=>{
+      await exam.goto(admin+'/old/tagged');await nothing();await exam.click('[data-exam-start]');await nothing();
     });
-    await check('a tagged page shows nothing until the student presses Start',async()=>{await exam.goto(tagged);await nothing();});
-    await check('a click made by the page itself does not count',async()=>{await exam.evaluate(()=>document.querySelector('[data-exam-start]').click());await nothing();});
-    await check('pressing Start shows the panel, and the student joins there',async()=>{
-      await exam.click('[data-exam-start]');await until(()=>panelOf(exam),'panel frame');const p=panelOf(exam);
-      await p.fill('#name','Asha Rao');await p.fill('#studentId','S-101');await p.fill('#joinCode',code);await p.click('#joinBtn');
-      await p.waitForFunction(()=>document.querySelector('#who').textContent.includes('Asha'));
+    await check('a test-like address with a Start button and no question does nothing',async()=>{
+      await exam.goto(admin+'/exam/attempt/1');await exam.click('text=Start Test');await nothing();
     });
-    await check('once the exam runs, pressing Start turns on the limits and the tab lock',async()=>{
-      await desk.click('#start');await until(async()=>(await send({type:'get-policy'})).settings.mode==='exam','exam mode',60000);
-      await exam.click('[data-exam-start]');await until(async()=>(await locked())?.url===tagged,'tab lock');
+    await check('a question on a website the examiner did not list does nothing',async()=>{
+      await exam.goto('https://quiz.example.test/test/1');await nothing();
     });
-    await check('the panel stays on the next page of the same website',async()=>{
-      await exam.goto(admin+'/demo-exam');await until(()=>panelOf(exam),'panel frame');
-      await panelOf(exam).waitForFunction(()=>/Exam running/.test(document.querySelector('#status').textContent));
-    });
-    await check('stopping the exam releases the page',async()=>{
-      await desk.click('#stop');await until(async()=>(await send({type:'get-policy'})).settings.mode!=='exam','exam over',60000);
-      await until(async()=>await exam.locator('promptguard-panel').count()===0,'panel removed');assert.equal(await locked(),undefined);
+    await check('once a question is on screen on a listed website, the panel, lock and limits begin',async()=>{
+      await exam.goto(admin+'/course/test');await nothing();await exam.click('#go');
+      await until(()=>panelOf(exam),'panel frame');await until(async()=>(await locked())?.engaged,'tab lock');
+      assert.equal((await send({type:'get-policy'})).settings.mode,'exam');
     });
   }finally{
     if(student)await student.close();server.close();server.closeAllConnections();fs.rmSync(dir,{recursive:true,force:true});
