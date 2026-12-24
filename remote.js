@@ -7,6 +7,7 @@ const remoteDefaults = {token:null, instance:null, student:null, exam:null, offs
   // still on screen does not begin it again.
   closed:null, closedAt:0, closedTab:null, closedUrl:null};
 const SUBMIT_MS = 5 * 60000;
+const SIGNIN_MS = 120000;
 async function getRemote() {
   const {remote} = await chrome.storage.local.get('remote');
   const value = {...remoteDefaults, ...remote};
@@ -19,9 +20,9 @@ async function serverUrl() {
   const managed = await chrome.storage.managed?.get('serverUrl').catch(() => ({}));
   return String(managed?.serverUrl || globalThis.PG_CONFIG.server || '').replace(/\/+$/, '');
 }
-async function request(path, body, token) {
+async function request(path, body, token, wait = 8000) {
   const base = await serverUrl();
-  const r = await fetch(base + path, {signal:AbortSignal.timeout(8000), cache:'no-store', credentials:'omit',
+  const r = await fetch(base + path, {signal:AbortSignal.timeout(wait), cache:'no-store', credentials:'omit',
     ...(body ? {method:'POST', headers:{'Content-Type':'application/json', ...(token ? {Authorization:'Bearer ' + token} : {})}, body:JSON.stringify(body)} : {})});
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(Error(data.error || `Server error ${r.status}`), {status:r.status});
@@ -228,7 +229,17 @@ async function panelState() {
 }
 /* Register or sign in. The password goes to the server and is kept nowhere in the browser. */
 async function signIn(path, fields) {
-  const {token, student} = await request(path, {...fields, instance:(await getRemote()).instance});
+  const body = {...fields, instance:(await getRemote()).instance}, giveUp = Date.now() + SIGNIN_MS;
+  let answer;
+  // A whole class signs in at once: the server queues them, and says "busy" to those it cannot reach in time.
+  while (!answer) {
+    try { answer = await request(path, body, undefined, 28000); }
+    catch (e) {
+      if (e.status !== 503 || Date.now() > giveUp) throw e;
+      await new Promise(r => setTimeout(r, 2000 + Math.random() * 4000));
+    }
+  }
+  const {token, student} = answer;
   await serialized(() => setRemote({token, signedOut:false, student}));
   await sync(); // may only finish a request made before signing in
   await sync();

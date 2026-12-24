@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PromptGuard — AI Prompt Blocker",
   "short_name": "PromptGuard",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Prevent AI prompt submission on configured chatbot sites and detect common AI composers elsewhere.",
   "minimum_chrome_version": "132",
   "permissions": ["storage", "declarativeNetRequest", "alarms", "scripting", "cookies"],

@@ -6,3 +6,6 @@ Screenshot*.png
 *.zip
 *.log
 .env
+# Server keys and cloud files stay on this computer
+aws/
+*.pem

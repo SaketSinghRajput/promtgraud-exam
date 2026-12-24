@@ -94,6 +94,7 @@ async function refresh() {
 // The message goes to the background script, which talks to the server. The password is not stored.
 async function account(button, message, done) {
   $(button).disabled = true;
+  $('message').textContent = 'Please wait. When many students sign in together this can take two minutes.';
   const r = await chrome.runtime.sendMessage(message).catch(() => null);
   $(button).disabled = false;
   if (r?.ok) { $('message').textContent = ''; done(); } else $('message').textContent = r?.error || STALE;

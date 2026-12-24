@@ -1,7 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PromptGuard Admin</title><link rel="stylesheet" href="admin.css"></head>
 <body>
-<header><h1>PromptGuard Exam Admin</h1><button id="logout" hidden>Sign out</button></header>
-<form id="login" hidden><h2>Sign in</h2><label>Admin password<input id="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in</button></form>
+<header><h1>PromptGuard Exam Admin</h1><span><span id="who"></span> <button id="logout" hidden>Sign out</button></span></header>
+<form id="login" hidden><h2>Sign in</h2><label>Examiner email (leave blank to sign in as admin)<input id="email" type="email" autocomplete="username"></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" required></label><div class="actions"><button type="submit">Sign in</button><button type="button" id="toSignup" class="quiet">Create examiner account</button></div></form>
+<form id="signup" hidden><h2>Create examiner account</h2>
+<label>Name<input id="newName" maxlength="60" autocomplete="off" required></label>
+<label>Email<input id="newEmail" type="email" autocomplete="off" required></label>
+<label>New password, at least 10 characters<input id="newPassword" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+<label>Admin password, to approve the new account<input id="approve" type="password" autocomplete="off" required></label>
+<div class="actions"><button type="submit">Create account</button><button type="button" id="toLogin" class="quiet">Back to sign in</button></div></form>
 <main id="app" hidden>
 <section class="join"><div>Join code <code id="joinCode">&#8212;</code></div><button id="newCode" type="button" class="quiet">New code</button><button id="registration" type="button" class="quiet">Close registration</button></section>
 <section class="bar"><strong id="status">—</strong></section>
@@ -22,6 +29,14 @@
 <div class="actions"><button id="lockAll">Lock all screens</button><button id="unlockAll" class="quiet">Unlock all screens</button></div>
 <div class="scroll"><table><thead><tr><th>Name</th><th>Roll number</th><th>College</th><th>Email</th><th>State</th><th>Screen</th><th>Prompts</th><th>Characters</th><th>Last contact</th><th>Warnings</th></tr></thead><tbody id="students"></tbody></table></div>
 <div class="actions"><button id="csv" class="quiet">Download CSV</button><button id="clearIdle" class="quiet">Remove students with no activity</button><button id="clear" class="quiet">Remove all students</button></div>
+<section id="examinerSection" hidden><h2>Examiners</h2>
+<p>An examiner signs in on this page with their email and password, and can set up the exam and manage students. Only the admin can add or remove examiners.</p>
+<form id="examinerForm" class="grid">
+<label>Name<input id="examinerName" maxlength="60" autocomplete="off" required></label>
+<label>Email<input id="examinerEmail" type="email" autocomplete="off" required></label>
+<label>Password, at least 10 characters<input id="examinerPassword" type="password" minlength="10" maxlength="128" autocomplete="new-password" required></label>
+<div class="actions"><button type="submit">Add examiner</button></div></form>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th></th></tr></thead><tbody id="examiners"></tbody></table></div></section>
 </main>
 <div id="message" role="status" aria-live="polite"></div>
 <script src="admin.js"></script>

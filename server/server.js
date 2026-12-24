@@ -1,7 +1,7 @@
 /* PromptGuard exam server: admin dashboard + student sync API. Node standard library only.
    node server/server.js            listen on port 8787
    node server/server.js --reset-password
-   Environment: PORT, DATA_DIR, ADMIN_PASSWORD, ADMIN_LOCAL_ONLY=1 */
+   Environment: PORT, HOST (127.0.0.1 behind a proxy), DATA_DIR, ADMIN_PASSWORD, ADMIN_LOCAL_ONLY=1 */
 'use strict';
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 require('../common.js');
@@ -9,6 +9,7 @@ const G = globalThis.PromptGuard;
 
 const STALE_MS = 75000, SESSION_MS = 8 * 3600e3, MAX_STUDENTS = 1000;
 const PUBLIC = path.join(__dirname, 'public');
+const PRIVACY = path.join(PUBLIC, 'privacy.html');
 const FILES = {'/': ['admin.html','text/html'], '/admin.js': ['admin.js','text/javascript'], '/admin.css': ['admin.css','text/css']};
 const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -29,16 +30,19 @@ const rowId = studentId => 'id:' + String(studentId).toLowerCase();
 // Usage is remembered for this many earlier attempts, so going back to one does not start it again.
 const HISTORY = 200;
 // Password hashing: how many run at once, and how many may wait from one address or altogether.
-const HASHERS = 4, LANE_MAX = 60, UNKNOWN_MAX = 20, QUEUE_MAX = 300;
+// A whole lab shares one address, so one address may queue a large class. Nobody waits longer than HASH_WAIT_MS:
+// after that they are told the server is busy, and the extension tries again.
+const HASHERS = 4, LANE_MAX = 400, UNKNOWN_MAX = 20, QUEUE_MAX = 600, HASH_WAIT_MS = 20000, REGISTER_PER_MINUTE = 600;
 
 const newCode = () => Array.from({length:8}, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[crypto.randomInt(32)]).join('');
 
-function createServer({dataDir = path.join(__dirname, 'data'), password, adminLocalOnly = false, log = console.log, now = Date.now} = {}) {
+function createServer({dataDir = path.join(__dirname, 'data'), password, adminLocalOnly = false, log = console.log, now = Date.now, hashWaitMs = HASH_WAIT_MS, registerPerMinute = REGISTER_PER_MINUTE} = {}) {
   fs.mkdirSync(dataDir, {recursive:true});
   const file = path.join(dataDir, 'state.json');
   let db = {admin:null, exam:null, students:{}};
   if (fs.existsSync(file)) db = JSON.parse(fs.readFileSync(file, 'utf8'));
   db.accounts ||= {}; // email -> {name, college, email, studentId, salt, hash, N, r, p, createdAt}
+  db.examiners ||= {}; // email -> {name, email, salt, hash, createdAt}. Added by the admin only.
   db.released ||= []; // ids of tests that are over, so a signed-out device can be told to let go
   // State from 1.7 and earlier: the timing and exam tag are dropped. The join code and student rows are kept.
   db.joinCode ||= newCode();
@@ -70,7 +74,7 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
   }
   flush();
 
-  const sessions = new Map();
+  const sessions = new Map(); // sha(token) -> {until, email}; no email means the admin
   const failures = new Map(); // key -> {n, until}
   const locked = key => (failures.get(key)?.until || 0) > now();
   function failed(key, limit, ms) {
@@ -198,9 +202,11 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     return null;
   }
 
-  function adminState() {
+  const examinerList = () => Object.values(db.examiners).map(({name, email}) => ({name, email})).sort((a, b) => a.name.localeCompare(b.name));
+  // Who the examiners are is for the admin only.
+  function adminState(user) {
     const accounts = new Map(Object.values(db.accounts).map(a => [rowId(a.studentId), a]));
-    return {now:now(), joinCode:db.joinCode, closed:!!db.closed, exam:publicExam(), defaults:{domains:G.DEFAULT_DOMAINS, limits:G.EXAM_DEFAULTS, ranges:G.EXAM_RANGES},
+    return {now:now(), role:user ? 'examiner' : 'admin', ...(user ? {} : {examiners:examinerList()}), joinCode:db.joinCode, closed:!!db.closed, exam:publicExam(), defaults:{domains:G.DEFAULT_DOMAINS, limits:G.EXAM_DEFAULTS, ranges:G.EXAM_RANGES},
       students:Object.values(db.students).map(s => {
         const online = now() - s.lastSeen < STALE_MS, inTest = !!s.test;
         const account = accounts.get(rowId(s.studentId));
@@ -222,7 +228,7 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
   // Passwords are taken exactly as typed: no trimming, no cutting short.
   const passwordOf = body => typeof body.password === 'string' && body.password.length <= 128 ? body.password.normalize('NFC') : '';
   // One queue per address, served in turn, so a flood from one place does not hold up everyone else.
-  // Queues are short enough to finish within the extension's 8 s wait.
+  // A turn that comes too late is given up, so the answer arrives before the extension stops waiting.
   const lanes = new Map(); // lane -> waiting turns
   let hashing = 0, waiting = 0;
   const nextHash = () => {
@@ -236,9 +242,13 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
   };
   async function slowHash(lane, max, password, salt, params) {
     const queue = lanes.get(lane) || [];
-    if (queue.length >= max || waiting >= QUEUE_MAX) throw Object.assign(Error('The server is busy. Try again in a moment.'), {status:503});
+    const busy = () => Object.assign(Error('The server is busy. Try again in a moment.'), {status:503}), queuedAt = Date.now();
+    if (queue.length >= max || waiting >= QUEUE_MAX) throw busy();
     await new Promise(turn => { queue.push(turn); lanes.set(lane, queue); waiting++; nextHash(); });
-    try { return await scrypt(password, salt, params); } finally { hashing--; nextHash(); }
+    try {
+      if (Date.now() - queuedAt > hashWaitMs) throw busy();
+      return await scrypt(password, salt, params);
+    } finally { hashing--; nextHash(); }
   }
   // Unknown emails are checked against this, so they take as long to refuse as a wrong password.
   const nobody = {salt:crypto.randomBytes(16).toString('hex'), hash:crypto.randomBytes(32).toString('hex'), ...SCRYPT};
@@ -286,7 +296,7 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     // Before the "already registered" answer, so that cannot be asked without limit either.
     const key = 'register:' + ip;
     if (locked(key)) return [429, {error:'Too many registrations from this network. Wait a minute.'}];
-    failed(key, 120, 60000);
+    failed(key, registerPerMinute, 60000);
     const early = taken();
     if (early) return early;
     const salt = crypto.randomBytes(16).toString('hex');
@@ -312,11 +322,18 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     if (locked(key)) return [429, {error:'Too many wrong passwords. Wait half a minute.'}];
     // After 100 misses from anywhere, each address gets one try at a time. The account is never shut to its owner.
     // Counted before the slow hash, so requests sent side by side cannot slip past the limit.
+    const before = failures.has(key) ? {...failures.get(key)} : null;
     failed(key, failures.get(total)?.n >= 100 ? 1 : 5, 30000);
     failed(total, Infinity, 0);
     if (!account) failed(unknown, 100, 60000);
     const {salt, hash, N, r, p} = account || nobody;
-    const given = await slowHash(account ? ip : ip + ' unknown', account ? LANE_MAX : UNKNOWN_MAX, password, salt, {N, r, p});
+    let given;
+    try { given = await slowHash(account ? ip : ip + ' unknown', account ? LANE_MAX : UNKNOWN_MAX, password, salt, {N, r, p}); }
+    catch (e) {
+      // "Busy" is not a wrong password, so trying again must not lock the student out.
+      if (e.status === 503) { if (before) failures.set(key, before); else failures.delete(key); }
+      throw e;
+    }
     // The account may have been reset while the password was being hashed.
     if (!account || db.accounts[email] !== account || !crypto.timingSafeEqual(given, Buffer.from(hash, 'hex'))) return [403, {error:'Wrong email or password'}];
     failures.delete(key); failures.delete(total);
@@ -367,19 +384,29 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
     if (!url.pathname.startsWith('/api/admin/')) return send(404, {error:'Not found'});
     if (route === 'POST /api/admin/login') {
       // Sign-in on this computer has its own counter and skips the shared one, so outsiders cannot lock the examiner out.
-      const key = direct ? 'admin-direct' : 'admin:' + ip;
+      // An email means an examiner; without one it is the admin password. Each is counted apart,
+      // so signing in to one account does not give more guesses at another.
+      const email = text(body.email, 254).toLowerCase();
+      const key = (direct ? 'admin-direct' : 'admin:' + ip) + (email ? ' ' + email : '');
       if (locked(key) || (!direct && locked('admin:*'))) return send(429, {error:'Too many wrong passwords. Wait a few minutes.'});
-      if (!same(hashPassword(String(body.password || '').slice(0, 200), db.admin.salt), db.admin.hash)) {
-        failed(key, 5, 5 * 60000); if (!direct) failed('admin:*', 50, 60000); return send(403, {error:'Wrong password'});
+      const account = !email ? db.admin : Object.hasOwn(db.examiners, email) ? db.examiners[email] : null;
+      const password = email ? passwordOf(body) : String(body.password || '').slice(0, 200);
+      // An unknown email is hashed too, so it takes as long to refuse as a wrong password.
+      const right = same(hashPassword(password, (account || nobody).salt), (account || nobody).hash);
+      if (!account || !right) {
+        failed(key, 5, 5 * 60000); if (!direct) failed('admin:*', 50, 60000);
+        return send(403, {error:email ? 'Wrong email or password' : 'Wrong password'});
       }
       failures.delete(key);
       const session = crypto.randomBytes(24).toString('base64url');
-      sessions.set(sha(session), now() + SESSION_MS);
+      sessions.set(sha(session), {until:now() + SESSION_MS, email});
       return send(200, {ok:true}, {'Set-Cookie':`pg=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}${secure ? '; Secure' : ''}`});
     }
     const session = sha(/(?:^|;\s*)pg=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || '');
-    if (!(sessions.get(session) > now())) return send(401, {error:'Sign in'});
-    if (route === 'GET /api/admin/state') return send(200, adminState());
+    const signedIn = sessions.get(session);
+    if (!(signedIn?.until > now())) return send(401, {error:'Sign in'});
+    const user = signedIn.email;
+    if (route === 'GET /api/admin/state') return send(200, adminState(user));
     if (route === 'POST /api/admin/logout') { sessions.delete(session); return send(200, {ok:true}); }
     try {
       const row = () => {
@@ -388,7 +415,23 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
         return db.students[id];
       };
       const testing = () => Object.values(db.students).filter(s => s.test);
-      if (route === 'POST /api/admin/exam') {
+      if (user && /-examiner$/.test(route)) return send(403, {error:'Only the admin can manage examiners'});
+      if (route === 'POST /api/admin/add-examiner') {
+        const name = typed(body.name, 60), email = typed(body.email, 255).toLowerCase(), password = passwordOf(body);
+        if (!name) throw Error("Enter the examiner's name");
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Error('Enter a valid email address');
+        if (password.length < 10) throw Error('Use a password of 10 to 128 characters');
+        if (COMMON_PASSWORDS.has(password.toLowerCase()) || password.toLowerCase() === email) throw Error('That password is too easy to guess. Choose another.');
+        if (Object.hasOwn(db.examiners, email)) throw Error('That examiner already exists. Remove them first to set a new password.');
+        if (Object.keys(db.examiners).length >= 50) throw Error('There is room for 50 examiners');
+        const salt = crypto.randomBytes(16).toString('hex');
+        db.examiners[email] = {name, email, salt, hash:hashPassword(password, salt), createdAt:now()};
+      } else if (route === 'POST /api/admin/remove-examiner') {
+        const email = text(body.email, 254).toLowerCase();
+        if (!Object.hasOwn(db.examiners, email)) throw Error('No such examiner');
+        delete db.examiners[email];
+        for (const [token, s] of sessions) if (s.email === email) sessions.delete(token);
+      } else if (route === 'POST /api/admin/exam') {
         db.exam = cleanExam(body);
       } else if (route === 'POST /api/admin/reset-login') {
         const student = row(), account = accountFor(student.studentId);
@@ -430,7 +473,7 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
       } else return send(404, {error:'Not found'});
     } catch (e) { return send(400, {error:e.message}); }
     save();
-    return send(200, adminState());
+    return send(200, adminState(user));
   }
 
   const server = http.createServer((req, res) => {
@@ -452,6 +495,11 @@ function createServer({dataDir = path.join(__dirname, 'data'), password, adminLo
       const [name, type] = FILES[url.pathname];
       res.writeHead(200, {'Content-Type':`${type}; charset=utf-8`, 'Cache-Control':'no-cache'});
       return res.end(fs.readFileSync(path.join(PUBLIC, name)));
+    }
+    // Public whatever the admin setting: the Chrome Web Store and students must be able to read it.
+    if (req.method === 'GET' && url.pathname === '/privacy' && fs.existsSync(PRIVACY)) {
+      res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache'});
+      return res.end(fs.readFileSync(PRIVACY));
     }
     // A pretend test platform to try the setup with: a list page, one attempt with a question, and its result page.
     const demo = {'/demo/test':'<p><a href="/demo/test/attempt/1">Start test</a></p>',
@@ -484,9 +532,9 @@ if (require.main === module) {
     if (fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({...JSON.parse(fs.readFileSync(file, 'utf8')), admin:null}));
   }
   const server = createServer({dataDir, password:process.env.ADMIN_PASSWORD, adminLocalOnly:process.env.ADMIN_LOCAL_ONLY === '1'});
-  server.on('error', inUse).listen(port, () => {
+  server.on('error', inUse).listen(port, process.env.HOST || undefined, () => {
     console.log(`Admin panel:  http://localhost:${port}/`);
-    for (const list of Object.values(require('node:os').networkInterfaces())) {
+    for (const list of process.env.HOST ? [] : Object.values(require('node:os').networkInterfaces())) {
       for (const a of list) if (a.family === 'IPv4' && !a.internal) console.log(`Same network: http://${a.address}:${port}/`);
     }
   });

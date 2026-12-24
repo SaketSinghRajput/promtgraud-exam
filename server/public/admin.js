@@ -10,7 +10,7 @@ async function call(path, body) {
   if (!r.ok) throw Error(data.error || `Request failed (${r.status})`);
   return data;
 }
-function signedOut() { clearInterval(timer); state = null; dirty = false; $('app').hidden = $('logout').hidden = true; $('login').hidden = false; }
+function signedOut() { clearInterval(timer); state = null; dirty = false; $('app').hidden = $('logout').hidden = true; $('login').hidden = false; $('signup').hidden = true; $('who').textContent = ''; }
 function signedIn(data) { $('login').hidden = true; $('app').hidden = $('logout').hidden = false; render(data); clearInterval(timer); timer = setInterval(refresh, 3000); }
 const OFFLINE = 'Cannot reach the exam server. Is its window still open?';
 const explain = e => e instanceof TypeError ? OFFLINE : e.message;
@@ -46,6 +46,16 @@ function fill() {
 function render(data) {
   const examChanged = !state || JSON.stringify(state.exam) !== JSON.stringify(data.exam);
   state = data;
+  $('who').textContent = data.role === 'examiner' ? 'Examiner' : data.role === 'admin' ? 'Admin' : '';
+  // Absent for an examiner.
+  $('examinerSection').hidden = !data.examiners;
+  $('examiners').replaceChildren(...(data.examiners || []).map(x => {
+    const row = document.createElement('tr'), cell = document.createElement('td'), remove = el('button', 'Remove', 'quiet');
+    remove.type = 'button'; remove.setAttribute('aria-label', `Remove examiner ${x.name}`);
+    remove.onclick = () => confirm(`Remove the examiner ${x.name}? They are signed out at once.`)
+      && act('remove-examiner', {email:x.email}, `${x.name} was removed.`);
+    cell.append(remove); row.append(el('td', x.name), el('td', x.email), cell); return row;
+  }));
   if (examChanged && !dirty) fill();
   $('joinCode').textContent = data.joinCode;
   // A setup carried over from an older version has no platforms yet, and nothing applies until it does.
@@ -95,16 +105,38 @@ async function act(path, body, done) {
 }
 $('login').addEventListener('submit', async e => {
   e.preventDefault();
-  try { await call('login', {password:$('password').value}); $('password').value = ''; message(''); signedIn(await call('state')); }
+  try { await call('login', {email:$('email').value.trim(), password:$('password').value}); $('password').value = ''; message(''); signedIn(await call('state')); }
   catch (err) { message(explain(err), true); }
 });
-$('logout').onclick = async () => { await call('logout', {}).catch(() => {}); signedOut(); };
+const showSignup = on => { $('signup').hidden = !on; $('login').hidden = on; message(''); };
+$('toSignup').onclick = () => showSignup(true);
+$('toLogin').onclick = () => { $('signup').reset(); showSignup(false); };
+// The admin password approves the account: it signs in, adds the examiner and signs out again.
+$('signup').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('newEmail').value.trim();
+  try {
+    await call('login', {password:$('approve').value});
+    try { await call('add-examiner', {name:$('newName').value, email, password:$('newPassword').value}); }
+    finally { await call('logout', {}); }
+    $('signup').reset(); showSignup(false); $('email').value = email; $('password').value = '';
+    message('Account created. Sign in with the new password.');
+  } catch (err) { $('approve').value = ''; message(explain(err), true); }
+});
+$('logout').onclick = async () => { await call('logout', {}).catch(() => {}); message(''); signedOut(); };
 $('examForm').addEventListener('input', () => { dirty = true; });
 $('examForm').addEventListener('submit', e => {
   e.preventDefault();
   act('exam', {platforms:lines('platforms'), collegeDomains:lines('collegeDomains'), customDomains:lines('customDomains'),
     bots:[...$('bots').querySelectorAll('input:checked')].map(b => b.value),
     limits:Object.fromEntries(LIMITS.map(id => [id, Number($(id).value)]))}, 'Exam saved.');
+});
+$('examinerForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    render(await call('add-examiner', {name:$('examinerName').value, email:$('examinerEmail').value, password:$('examinerPassword').value}));
+    $('examinerForm').reset(); message('Examiner added. Give them their email and password.');
+  } catch (err) { message(explain(err), true); }
 });
 $('lockAll').onclick = () => act('screen', {all:true, screen:'locked'}, 'Lock sent to all students inside a test.');
 $('unlockAll').onclick = () => act('screen', {all:true, screen:'unlocked'}, 'Unlock sent to all students inside a test.');

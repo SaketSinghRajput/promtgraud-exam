@@ -2,7 +2,7 @@
 body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f7f9f8;color:#15362a}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px max(16px,calc(50% - 624px));background:#163a2b;color:#fff}
 h1{font-size:19px;margin:0}h2{font-size:15px;margin:20px 0 8px}
-main,#login{max-width:1280px;margin:0 auto;padding:16px}#login{max-width:340px;margin-top:40px}
+main,#login,#signup{max-width:1280px;margin:0 auto;padding:16px}#login,#signup{max-width:340px;margin-top:40px}
 label{display:block;font-size:13px;margin-bottom:10px}
 input,textarea{display:block;width:100%;margin-top:4px;padding:9px 10px;border:1px solid #cbd8d1;border-radius:8px;font:inherit;background:#fff;color:inherit}
 button{padding:9px 14px;border:0;border-radius:8px;background:#0b7550;color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer}
@@ -20,3 +20,4 @@ td button{padding:3px 8px;font-size:12px}td:last-child{white-space:normal;min-wi
 .actions+.scroll{margin-top:8px}
 #message{position:sticky;bottom:0;max-width:1280px;margin:0 auto;padding:0 16px}
 #message.ok,#message.error{padding:10px 16px;background:#e3f4ea;border-radius:8px}#message.error{background:#fdecea;color:#8a1c12}
+#examinerForm .actions{align-self:end;margin-bottom:10px}
