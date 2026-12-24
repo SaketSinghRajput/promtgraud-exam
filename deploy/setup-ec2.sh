@@ -33,7 +33,8 @@ After=network.target
 [Service]
 User=promptguard
 Environment=PORT=8787 HOST=127.0.0.1 DATA_DIR=$DATA
-ExecStart=/snap/bin/node $APP/server/server.js
+# Not /snap/bin/node: the snap launcher cannot run under NoNewPrivileges.
+ExecStart=/snap/node/current/bin/node $APP/server/server.js
 Restart=always
 NoNewPrivileges=true
 
